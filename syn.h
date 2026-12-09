@@ -14,11 +14,14 @@ typedef ubyt8 phase;                   // hi ubyt4 is int pos, lo ubyt4 is fract
 
 const ubyt2 MID14 = 64 << 7;           // mid point of a midi 14 bit int (pBnd)
 
+#include "synfx.h"                     // effects: reverb, etc
+
 struct Channel {
    ubyte hold, snd;
    ubyt2 pBnd;
    ubyte pBnR, pStp,
          fCut, fRes, vCut, vol, pan,
+         fx1, fx2,                     // fx send levels
          glide, glRate, glFrom,        // prev note, portam on/off, rate, fr key
          nNt, pNt, x [12];             // nt,tm shift reg to set pNt right
    ubyt4 nTm;
@@ -141,7 +144,7 @@ public:                                // Core stuph:
    phase    _phase,                    // pos w/in our sample
             _phInc;                    // amt we scoot pos per output sample
 
-   LPF      _flt;                      // Filter: lowpass one for eeevery voice
+   SVF      _flt;                      // Filter: lowpass one for eeevery voice
 
    smp      _amp, _panL, _panR;        // Amp n Pan
 
@@ -182,6 +185,9 @@ public:
    smp     _maxLvl;                    // max level we ever did
    ubyt4   _dth, _vcNo;                // dither pos, count of voices so far
    smp    *_intp, *_mixL, *_mixR;      // bufs: interpolation, mix left n right
+   smp    *_fxIn1, *_fxIn2;            // fx send bufs (mono)
+   FxProc  _fx [2];                    // fx processors on _fxIn1,2
+   Arr<FxPre,64>   _fxPre;             // fx preset bank from fx.txt
 
    ThLock  _lok;                       // lock - so i don't step on _sn
    bool    _trx;                       // syn specific TRX  like TRC
@@ -189,8 +195,10 @@ public:
 
    void  Init (char wav = '\0'),  Quit ();
    void  PutWav (sbyt2 *out, ubyt4 len);
+   void  Render ();
 
    void  LoadEnv ();
+   void  LoadFx  ();
    void  WipeSnd ();
    void  LoadSnd (TStr *snd, ubyte maxch);
 

@@ -114,6 +114,7 @@ void Channel::Init ()                  // channels are easy as pie at least
 {  hold = snd = pStp = fRes = vCut = glide = glRate = pNt = nNt = 0;
    pBnd = MID14;   pBnR = 2;   fCut = 127;   vol = 100;   pan = glFrom = 64;
    nTm = 0;   *env = '\0';   MemSet (x, 0, sizeof (x));
+   fx1 = fx2 = 0;
 }
 
 void Channel::Dump ()
@@ -615,8 +616,9 @@ void Voice::ReFlt ()                   // set filter cutoff,resonance: cc n envs
 //TStr s1, s2;
 //TRX("ReFlt cut=`s (env=`s vCut=`b vel=`d)",
 //R2Str(cut,s1), R2Str(_eo.fCut (), s2), Mb (_c->vCut), _vel);
-   _flt.Cut (9500.0 * cut + 4000.);  // 4000 - 13500 = 0 - 9500
-   _flt.Res ( 960.0 * res);          //                0 - 960
+   _flt.Set (Ct2Hz (9500.0 * cut + 4000.),       // 4000-13500 cents
+             pow (10., (96.0 * res - 3.01) / 20.),  // same Q curve as old
+             Sy._frq);                              // LPF (0-96 dB)
 }
 
 
@@ -718,10 +720,12 @@ ubyt4 Voice::Osc ()
 
 void Voice::Mix ()                     // da GUTS :)
 { ubyt4 i, len;
-  smp   s, *mL = Sy._mixL, *mR = Sy._mixR;
+  smp   s, *mL = Sy._mixL,  *mR = Sy._mixR,
+           *f1 = Sy._fxIn1, *f2 = Sy._fxIn2, s1, s2;
   char *re;
    if (! _on)                         return;
    if (_snd == nullptr)    {End ();   return;}
+   s1 = _c->fx1 / 127.;   s2 = _c->fx2 / 127.;     // fx send levels
 
    _nPer++;                            // track how many bufs we did
    len = Osc ();                       // stretch/shrink sample into _intp
@@ -730,6 +734,8 @@ void Voice::Mix ()                     // da GUTS :)
       s *= _amp;                       // amp it
       mL [i] += (s * _panL);           // pan it
       mR [i] += (s * _panR);
+      if (_c->fx1)  f1 [i] += (s * s1);  // fx sends
+      if (_c->fx2)  f2 [i] += (s * s2);
    }
    re = _eo.Mix (_on);                 // run our array of envs to output
    while (*re)  Re (*re++);
@@ -995,9 +1001,20 @@ DBG("Syn::Put PROGCH past bank or on drums");
       case MC_CC|5:       chn->glRate = v;             break;
       case MC_CC|84:      chn->glFrom = v;             break;
       case MC_CC|19:      StrCp (chn->env, es);        break;
+      case MC_CC|FX_SEND1: chn->fx1 = v;               break;
+      case MC_CC|FX_SEND2: chn->fx2 = v;               break;
+      case MC_CC|FX_PRE1:  if (v < _fxPre.Ln)  _fx [0].Load (& _fxPre [v]);
+                                                       break;  // global fx
+      case MC_CC|FX_PRE2:  if (v < _fxPre.Ln)  _fx [1].Load (& _fxPre [v]);
+                                                       break;
+      case MC_CC|FX_RTE1:
+      case MC_CC|FX_LVL1:  _fx [0].Set (c & 0x7F, v);  break;
+      case MC_CC|FX_LVL2:  _fx [1].Set (c & 0x7F, v);  break;
       default:                         // env level,dur mods
          if ((c >= (MC_CC|28)) && (c <= (MC_CC|39)))
                           chn->x [c - (MC_CC|28)] = v;
+         else if ((c >= (MC_CC|FX_TIME)) && (c <= (MC_CC|FX_CLVL)))
+            {_fx [0].Set (c & 0x7F, v);   _fx [1].Set (c & 0x7F, v);}
    }
    if (re)  AllVc (ch, re);
    _lok.Toss ();
@@ -1037,6 +1054,14 @@ TStr s; DBG("Syn maxLevel=`s", R2Str (_maxLvl,s));
 }
 
 
+void Syn::Render ()
+// voices already mixed into _mixL,R and fx sends _fxIn1,2
+// now run fx n add their output into _mixL,R
+{  _fx [0].Mix (_fxIn1, _mixL, _mixR);
+   _fx [1].Mix (_fxIn2, _mixL, _mixR);
+}
+
+
 void Syn::PutWav (sbyt2 *out, ubyt4 len)
 // rendering direct to 16 bit .wav
 { ubyt4 ofs, sz = _nFr * sizeof (smp);
@@ -1045,11 +1070,13 @@ void Syn::PutWav (sbyt2 *out, ubyt4 len)
    for (ofs = 0;  len--;  _cur++) {
       if (_cur == _nFr) {
 TRX("mixLR wipe");
-         MemSet (_mixL, 0, sz);   MemSet (_mixR, 0, sz);
+         MemSet (_mixL,  0, sz);   MemSet (_mixR,  0, sz);
+         MemSet (_fxIn1, 0, sz);   MemSet (_fxIn2, 0, sz);
          for (i = 0;  i < _nVc;  i++) {
 TRX(" vc[`d].Mix",i);   _vc [i].Dump ();
             _vc [i].Mix ();
          }
+         Render ();
          _cur = 0;
       }
       out [ofs++] = r2i (_mixL [_cur], Dither [0][_dth]);
@@ -1070,8 +1097,10 @@ ubyt4 Syn::Mix (smp *buf, ubyt4 reqFr, ubyt4 maxFr)
   ubyt2 i;
   smp (*o)[2] = (smp (*)[2])buf;
    MemSet (mL, 0, sz);   MemSet (mR, 0, sz);
+   MemSet (Sy._fxIn1, 0, sz);   MemSet (Sy._fxIn2, 0, sz);
    Sy._lok.Grab ();
    for (i = 0;  i < Sy._nVc;  i++)  Sy._vc [i].Mix ();
+   Sy.Render ();
    for (i = 0;  i < nFr;  i++) {       // pipewire wants interleaved smps
       o [i][0] = mL [i];
       o [i][1] = mR [i];
@@ -1143,6 +1172,59 @@ TRX("LoadEnv ne=`d ns=`d", _env.Ln, _stg.Ln);
 }
 
 
+void Syn::LoadFx ()
+// load _fxPre from .../device/syn/fx.txt  (our fx preset bank)
+// each line:  name  slotA  slotB  route  setting=valu ...
+// a preset's # is its line # (skippin comments) - CC102/103 picks it
+{ TStr   fn, s;
+  ubyt4  i, j, k;
+  sbyt4  v;
+  char  *eq;
+  FxPre *p;
+  const char *fx [] = {"-", "delay", "plate", "chorus"},   // FX_NONE...
+             *rt [] = {"ser", "par", "dua"};
+  struct {const char *nm;   ubyte cc;} st [] = {           // = ccout.txt
+     {"fx1Rte", FX_RTE1 }, {"fx1Lvl", FX_LVL1 }, {"fx2Lvl", FX_LVL2 },
+     {"rvTime", FX_TIME }, {"rvDamp", FX_DAMP }, {"rvLvl",  FX_RLVL },
+     {"rvPre",  FX_PRE  }, {"chRate", FX_CRATE}, {"chDep",  FX_CDEP },
+     {"chDly",  FX_CDLY }, {"chFb",   FX_CFB  }, {"chLvl",  FX_CLVL },
+     {"dlTimL", FX_DTIML}, {"dlTimR", FX_DTIMR}, {"dlFb",   FX_DFB  },
+     {"dlLvl",  FX_DLVL }
+  };
+  StrArr t ("fx", 64, 64*sizeof(TStr));
+   App.Path (fn, 'd');   StrAp (fn, "/device/syn/fx.txt");   t.Load (fn);
+   _fxPre.Ln = 0;
+   for (i = 0;  i < t.num;  i++) {
+      StrCp (s, t.str [i]);   if ((*s == '#') || (*s <= ' '))  continue;
+      if (_fxPre.Full ())
+{DBG("Syn::LoadFx fx.txt - _fxPre is full");   break;}
+     ColSep ss (s, 4 + BITS (p->cc));
+      p = & _fxPre [_fxPre.Ins ()];
+      if (StrLn (ss.Col [0]) >= sizeof (WStr))  ss.Col [0][sizeof (WStr)-1] = 0;
+      StrCp (p->nm, ss.Col [0]);
+      p->a = p->b = FX_NONE;   p->rte = p->n = 0;
+      for (j = 0;  j < BITS (fx);  j++) {
+         if (! StrCm (ss.Col [1], fx [j]))  p->a = (ubyte)j;
+         if (! StrCm (ss.Col [2], fx [j]))  p->b = (ubyte)j;
+      }
+      for (j = 0;  j < BITS (rt);  j++)
+         if (! StrCm (ss.Col [3], rt [j]))  p->rte = (ubyte)j;
+      for (j = 4;  ss.Col [j][0] && (p->n < BITS (p->cc));  j++) {
+         if (! (eq = StrCh (ss.Col [j], '=')))
+{DBG("Syn::LoadFx `s: no = in `s", p->nm, ss.Col [j]);   continue;}
+         *eq++ = '\0';
+         for (k = 0;  k < BITS (st);  k++)  if (! StrCm (ss.Col [j], st [k].nm))
+                                                break;
+         if (k >= BITS (st))
+{DBG("Syn::LoadFx `s: bad setting `s", p->nm, ss.Col [j]);   continue;}
+         v = Str2Int (eq);   if (v < 0)  v = 0;   if (v > 127)  v = 127;
+         p->cc [p->n] = st [k].cc;   p->v [p->n++] = (ubyte)v;
+      }
+   }
+TRX("LoadFx np=`d", _fxPre.Ln);
+}
+
+
 void Syn::Init (char wav)
 // init sound output device
 // init samples, sounds, voices, buffers, and kick our soundcard writin thread
@@ -1165,6 +1247,11 @@ TRX("   nFr=`d frq=`d", _nFr, _frq);
    _maxLvl = 1.0;
    _intp = new smp [_nFr];   _mixL = new smp [_nFr];
                              _mixR = new smp [_nFr];
+   _fxIn1 = new smp [_nFr];   _fxIn2 = new smp [_nFr];
+   _fx [0].Init (_frq, _nFr);   _fx [1].Init (_frq, _nFr);
+   _fx [0].Pick (FX_PLT, FX_NONE, 0);       // defaults:  fx1 plate
+   _fx [1].Pick (FX_CHO, FX_NONE, 0);       //            fx2 chorus
+   LoadFx ();
    if (! (_wav = wav))                 // to .wav file or live to pipewire
       _sn.Init ("syn", Mix, _frq, _nFr);
 TRX("Syn::Init end");
@@ -1178,5 +1265,7 @@ TRX("Syn::Quit bgn");
    WipeSnd ();
    if (_intp)  delete [] _intp;   if (_mixL)  delete [] _mixL;
                                   if (_mixR)  delete [] _mixR;
+   delete [] _fxIn1;   delete [] _fxIn2;
+   _fx [0].Quit ();   _fx [1].Quit ();
 TRX("Syn::Quit end");
 }
