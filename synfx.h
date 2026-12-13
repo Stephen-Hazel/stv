@@ -133,7 +133,7 @@ public:
       for (s = 0;  s < 14;  s++)  _tap [s] = Sc (t [s]);
       _bwZ = 0.;
       _lfo = 0.;   _lfoInc = 2. * M_PI * 1. / frq;     // 1 Hz
-      PreDly (5);   Decay (64);   Damp (32);   Wet (100);
+      PreDly (10);   Decay (45);   Damp (65);   Wet (100);
    }
 
    void Quit ()
@@ -219,7 +219,7 @@ public:
    void Init (ubyt4 frq)
    {  _frq = frq;   _dl.Init (frq * 40 / 1000 + 4);    // room fer 40 ms
       _lfo = 0.;
-      Dly (35);   Rate (9);   Depth (25);   FdBk (0);   Wet (100);
+      Dly (35);   Rate (14);   Depth (17);   FdBk (0);   Wet (100);
    }
 
    void Quit ()  {_dl.Quit ();}
