@@ -84,7 +84,8 @@ public:                                // without changin the tone
 
 
 class Plate {                          // Dattorro plate reverb
-// mono in => predelay => bandwidth lpf => 4 input allpasses =>
+// mono in => predelay => hpf 150 Hz, lpf 7 kHz (keeps tail clean - no
+// mud, no fizz) => 4 input allpasses =>
 // "tank" of 2 halves feedin each other in a figure 8.  each half:
 //    modulated allpass => delay1 => damping lpf => *decay =>
 //    allpass => delay2 => *decay => into other half
@@ -92,7 +93,8 @@ class Plate {                          // Dattorro plate reverb
    real  _sc;                          // frq / 29761 (paper's rate)
    DLine _pre;                         // predelay
    ubyt4 _preLn;
-   smp   _bwZ;                         // bandwidth lpf state
+   smp   _bwZ, _hpZ;                   // input lpf, hpf states
+   smp   _lpA, _hpA;                   //           coefficients
    APass _in  [4];                     // input diffusers
    APass _apM [2];                     // tank L,R: modulated allpass
    DLine _dl1 [2];                     //           delay 1
@@ -131,7 +133,9 @@ public:
          _dmpZ [s] = 0.;
       }
       for (s = 0;  s < 14;  s++)  _tap [s] = Sc (t [s]);
-      _bwZ = 0.;
+      _bwZ = _hpZ = 0.;
+      _lpA = 1. - exp (-2. * M_PI * 7000. / frq);   // 1 pole lpf 7 kHz
+      _hpA = 1. - exp (-2. * M_PI *  150. / frq);   // 1 pole hpf 150 Hz
       _lfo = 0.;   _lfoInc = 2. * M_PI * 1. / frq;     // 1 Hz
       PreDly (10);   Decay (45);   Damp (65);   Wet (100);
    }
@@ -151,7 +155,7 @@ public:
       for (s = 0;  s < 2;  s++)  {_apM [s]._dl.Wipe ();   _ap2 [s]._dl.Wipe ();
                                   _dl1 [s].Wipe ();       _dl2 [s].Wipe ();
                                   _dmpZ [s] = 0.;}
-      _bwZ = 0.;
+      _bwZ = _hpZ = 0.;
    }
 
 // params from CCs  (0-127)
@@ -168,9 +172,10 @@ public:
      ubyte s, j;
      smp   x, v [2], md [2], yL, yR;
       for (i = 0;  i < nFr;  i++) {
-      // input:  predelay, bandwidth lpf, 4 diffusers
-         x = _pre.Get (_preLn);   _pre.Put (in [i]);
-         _bwZ += 0.9995 * (x - _bwZ);   x = _bwZ;
+      // input:  predelay, hpf, lpf, 4 diffusers  (1e-18: denormals)
+         x = _pre.Get (_preLn) + 1e-18;   _pre.Put (in [i]);
+         _hpZ += _hpA * (x - _hpZ);   x -= _hpZ;  // hpf = x - its lows
+         _bwZ += _lpA * (x + 1e-18 - _bwZ);   x = _bwZ;
          for (j = 0;  j < 4;  j++)  x = _in [j].Mix (x);
 
       // tank:  each half gets x + other half's end (tiny 1e-18 stops
