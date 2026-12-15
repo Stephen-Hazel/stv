@@ -21,7 +21,7 @@ struct Channel {
    ubyt2 pBnd;
    ubyte pBnR, pStp,
          fCut, fRes, vCut, vol, pan,
-         fx1, fx2,                     // fx send levels
+         fx1, fx2, dry,                // fx send levels, dry level
          glide, glRate, glFrom,        // prev note, portam on/off, rate, fr key
          nNt, pNt, x [12];             // nt,tm shift reg to set pNt right
    ubyt4 nTm;

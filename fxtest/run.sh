@@ -3,9 +3,10 @@
 #          (host has no g++)   ./run.sh  or  ./run.sh xt
 #  pt,pt2 plate decay/cpu   ct chorus   ft svf vs old lpf
 #  dt delay echo times      xt FxProc routing
+#  et eq, room/hall, gate, exciter, dist, insert chains, speed
 #  dec.py decodes DPM V3 factory sysex:  python3 dec.py Pgm0.sx
 cd "$(dirname "$0")" && D="$(dirname "$PWD")"
-T="${*:-pt pt2 ct ft dt xt}"
+T="${*:-pt pt2 ct ft dt xt et}"
 flatpak run --filesystem="$D" --command=sh org.kde.Sdk//6.11 -c "cd $PWD;
 for t in $T; do
    echo \"== \$t\"
