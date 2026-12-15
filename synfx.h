@@ -4,36 +4,52 @@
 //    Chorus - stereo, 2 wobbly taps off 1 delay line
 //    Delay  - stereo echo, darker each repeat
 //    FxProc - DPM style fx processor:  2 slots of the above, routed
-//             series, parallel or dual.  presets from device/syn/fx.txt
+//             series or parallel.  presets from device/syn/fx.txt
 //    SVF    - per voice lowpass filter (Andy Simper / Cytomic)
 //    (fx sends:  Voice::Mix adds into Syn _fxIn1,2;  Syn::Render runs
 //     _fx [0] on _fxIn1 n _fx [1] on _fxIn2)
 
 #pragma once
 
-// CC map fer fx - made up defaults - remap em here (n in ccout.txt)
-// 107-119 are fx settings - keep em together, Syn::Put sends that range
-// to both FxProcs
-const ubyte FX_SEND1 =  91,            // per channel: send to fx1 (GM reverb)
-            FX_SEND2 =  93,            // per channel: send to fx2 (GM chorus)
-            FX_PRE1  = 102,            // global: fx1 preset # (fx.txt line)
-            FX_PRE2  = 103,            // global: fx2 preset #
-            FX_RTE1  = 104,            // global: fx1 route ser/par/dual
-            FX_LVL1  = 105,            // global: fx1 level
-            FX_LVL2  = 106,            // global: fx2 level
-            FX_TIME  = 107,            // global: reverb time (decay)
-            FX_DAMP  = 108,            // global: reverb damping (darker)
-            FX_RLVL  = 109,            // global: reverb level
-            FX_PRE   = 110,            // global: reverb predelay
-            FX_CRATE = 111,            // global: chorus rate
-            FX_CDEP  = 112,            // global: chorus depth
-            FX_DTIML = 113,            // global: delay time L
-            FX_DFB   = 114,            // global: delay feedback
-            FX_CDLY  = 115,            // global: chorus delay
-            FX_CFB   = 116,            // global: chorus feedback
-            FX_DTIMR = 117,            // global: delay time R
-            FX_DLVL  = 118,            // global: delay level
-            FX_CLVL  = 119;            // global: chorus level
+// CC map fer fx - made up - remap em here (n in ccout.txt)
+// 99-127 are fx settings (minus 120,121,123 - snd/ctl/note off).
+// Syn::Put sends em to both FxProcs - see FxSet ()
+const ubyte FX_SEND1 =  91,            // per channel: send to fx1
+            FX_SEND2 =  93,            // per channel: send to fx2
+            FX_PRE1  =  94,            // global: fx1 preset # (fx.txt line)
+            FX_PRE2  =  95,            // global: fx2 preset #
+            FX_RTE1  =  96,            // global: fx1 route ser/par
+            FX_LVL1  =  97,            // global: fx1 level
+            FX_LVL2  =  98,            // global: fx2 level
+            FX_RTYP  =  99,            // global: reverb type (later)
+            FX_RSIZ  = 100,            // global: reverb size (later)
+            FX_TIME  = 101,            // global: reverb time (decay)
+            FX_DAMP  = 102,            // global: reverb damping (darker)
+            FX_PRE   = 103,            // global: reverb predelay
+            FX_RLVL  = 104,            // global: reverb level
+            FX_CRATE = 105,            // global: chorus rate
+            FX_CDEP  = 106,            // global: chorus depth
+            FX_CDLY  = 107,            // global: chorus delay
+            FX_CFB   = 108,            // global: chorus feedback
+            FX_CLVL  = 109,            // global: chorus level
+            FX_DTIML = 110,            // global: delay time L
+            FX_DTIMR = 111,            // global: delay time R
+            FX_DFB   = 112,            // global: delay feedback
+            FX_DLVL  = 113,            // global: delay level
+            FX_EQLF  = 114,            // global: eq low shelf freq (later)
+            FX_EQLG  = 115,            // global: eq low shelf gain (later)
+            FX_EQHF  = 116,            // global: eq high shelf freq (later)
+            FX_EQHG  = 117,            // global: eq high shelf gain (later)
+            FX_EQLV  = 118,            // global: eq level (later)
+            FX_XFRQ  = 119,            // global: exciter freq (later)
+            FX_XAMT  = 122,            // global: exciter amount (later)
+            FX_XLVL  = 124,            // global: exciter level (later)
+            FX_DAMT  = 125,            // global: distortion drive (later)
+            FX_DTON  = 126,            // global: distortion tone (later)
+            FX_DLVL2 = 127;            // global: distortion level (later)
+
+inline bool FxSet (ubyte cc)           // an fx setting cc?  (both FxProcs)
+{  return (cc >= FX_RTYP) && (cc != 120) && (cc != 121) && (cc != 123);  }
 
 const ubyte FX_NONE = 0,  FX_DLY = 1,  FX_PLT = 2,  FX_CHO = 3; // slot fx
 
@@ -347,7 +363,6 @@ class FxProc {                         // 1 DPM style fx processor
 // 2 slots, a n b, each runnin one of our fx (or none).  route:
 //    0 ser - b gets the send + a's out.  out = a + b  (echoes get reverb)
 //    1 par - a n b both get the send.    out = a + b
-//    2 dua - a's out goes to L only, b's to R only
 // out * _lvl gets added into syn's mix.  each FxProc has its own fx so
 // both can run a plate (or whatever) at once
    ubyt4  _nFr;
@@ -390,7 +405,7 @@ public:
 
    void Set (ubyte cc, ubyte v)        // a setting (from CC or preset)
    {  switch (cc) {
-         case FX_RTE1:  _rte = v / 43;                break;  // 0,1,2
+         case FX_RTE1:  _rte = v / 64;                break;  // 0,1
          case FX_LVL1:
          case FX_LVL2:  _lvl = v / 127.;              break;
          case FX_TIME:  _plt.Decay  (v);              break;
@@ -416,7 +431,6 @@ public:
 
    void Mix (smp *in, smp *mL, smp *mR)
    { ubyt4 i, sz = _nFr * sizeof (smp);
-     smp   m;
       if ((_a == FX_NONE) && (_b == FX_NONE))  return;
       MemSet (_aL, 0, sz);   MemSet (_aR, 0, sz);
       MemSet (_oL, 0, sz);   MemSet (_oR, 0, sz);
@@ -428,15 +442,8 @@ public:
       }
       else
          Run (_b, in, _oL, _oR);
-      if (_rte < 2)                    // ser,par:  out = a + b
-         for (i = 0;  i < _nFr;  i++)  {_oL [i] += _aL [i];
-                                        _oR [i] += _aR [i];}
-      else                             // dua:  a => L,  b => R
-         for (i = 0;  i < _nFr;  i++) {
-            m = 0.7 * (_oL [i] + _oR [i]);         // b's out, mono
-            _oL [i] = 0.7 * (_aL [i] + _aR [i]);   // a's out, mono
-            _oR [i] = m;
-         }
+      for (i = 0;  i < _nFr;  i++)  {_oL [i] += _aL [i];   // out = a + b
+                                     _oR [i] += _aR [i];}
       for (i = 0;  i < _nFr;  i++)  {mL [i] += _lvl * _oL [i];
                                      mR [i] += _lvl * _oR [i];}
    }

@@ -1013,7 +1013,7 @@ DBG("Syn::Put PROGCH past bank or on drums");
       default:                         // env level,dur mods
          if ((c >= (MC_CC|28)) && (c <= (MC_CC|39)))
                           chn->x [c - (MC_CC|28)] = v;
-         else if ((c >= (MC_CC|FX_TIME)) && (c <= (MC_CC|FX_CLVL)))
+         else if (((c & 0xFF80) == MC_CC) && FxSet (c & 0x7F))
             {_fx [0].Set (c & 0x7F, v);   _fx [1].Set (c & 0x7F, v);}
    }
    if (re)  AllVc (ch, re);
@@ -1182,7 +1182,7 @@ void Syn::LoadFx ()
   char  *eq;
   FxPre *p;
   const char *fx [] = {"-", "delay", "plate", "chorus"},   // FX_NONE...
-             *rt [] = {"ser", "par", "dua"};
+             *rt [] = {"ser", "par"};
   struct {const char *nm;   ubyte cc;} st [] = {           // = ccout.txt
      {"fx1Rte", FX_RTE1 }, {"fx1Lvl", FX_LVL1 }, {"fx2Lvl", FX_LVL2 },
      {"rvTime", FX_TIME }, {"rvDamp", FX_DAMP }, {"rvLvl",  FX_RLVL },

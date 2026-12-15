@@ -34,11 +34,12 @@ int main () {
       f.Mix (in, L1, R1); p.Mix (in, L2, R2, NFR);
       for (ubyt4 i = 0; i < NFR; i++) d += fabs (L1[i]-L2[i]) + fabs (R1[i]-R2[i]); }
     printf ("1 ser plate-only vs bare Plate: total diff %.3g\n", d); }
-  // 2. dual: A = delay (300 ms), B = none -> echo only in L
-  f.Pick (FX_DLY, FX_NONE, 2);
-  { Res r = go (f, 290, 320); printf ("2 dual dly|none: L win %.3f R win %.3f (R must be 0) ok=%d\n", r.eLwin, r.eRwin, r.ok); }
-  f.Pick (FX_NONE, FX_DLY, 2);
-  { Res r = go (f, 290, 320); printf ("  dual none|dly: L win %.3f R win %.3f (L must be 0) ok=%d\n", r.eLwin, r.eRwin, r.ok); }
+  // 2. route cc: 63 -> ser, 64 -> par  (no dual any more)
+  f.Pick (FX_DLY, FX_PLT, 1);  f.Set (FX_DFB, 0);
+  f.Set (FX_RTE1, 63);  Res r2s = go (f, 400, 700);
+  f.Set (FX_RTE1, 64);  Res r2p = go (f, 400, 700);
+  printf ("2 rte cc 63 ser %.4f  cc 64 par %.4f  (ser > par)\n",
+          r2s.eLwin + r2s.eRwin, r2p.eLwin + r2p.eRwin);
   // 3. ser dly>plate: reverb energy after the echo (window 320-600ms) vs par
   f.Set (FX_DFB, 0);
   f.Pick (FX_DLY, FX_PLT, 0); Res s = go (f, 400, 700);
@@ -53,7 +54,7 @@ int main () {
   FxPre pr = {"t", FX_CHO, FX_PLT, 1, 3, {FX_CRATE, FX_TIME, FX_RTE1}, {20, 100, 127}};
   f.Load (&pr); Res c = go (f, 0, 3000);
   printf ("5 preset cho+plate then rte cc 127 -> route %s ok=%d energy %.3f\n",
-          "dual", c.ok, c.eL + c.eR);
+          "par", c.ok, c.eL + c.eR);
   f.Pick (FX_NONE, FX_NONE, 0); Res n = go (f, 0, 1000);
   printf ("6 none/none energy %.3g\n", n.eL + n.eR);
   f.Quit (); p.Quit ();
