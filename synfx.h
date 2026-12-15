@@ -224,7 +224,7 @@ public:
    void Init (ubyt4 frq)
    {  _frq = frq;   _dl.Init (frq * 40 / 1000 + 4);    // room fer 40 ms
       _lfo = 0.;
-      Dly (35);   Rate (14);   Depth (17);   FdBk (0);   Wet (100);
+      Dly (35);   Rate (41);   Depth (17);   FdBk (0);   Wet (100);
    }
 
    void Quit ()  {_dl.Quit ();}
