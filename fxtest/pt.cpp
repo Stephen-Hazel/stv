@@ -21,7 +21,7 @@ double Tone (double hz)                // tail rms after 1 s of a sine
          in [i] = (n < frq) ? 0.5 * sin (ph) : 0.;
          ph += 2. * M_PI * hz / frq;
       }
-      p.Mix (in, L, R, nFr);
+      p.Mix (in, in, L, R, nFr);
       for (i = 0;  i < nFr;  i++)      // tail .2 - .7 s after tone stops
          if ((n-nFr+i >= frq*12/10) && (n-nFr+i < frq*17/10))
             sum += L [i]*L [i] + R [i]*R [i];
@@ -40,7 +40,7 @@ int main () {
   for (ubyt4 b = 0; b < frq*secs/nFr; b++) {
     memset (in, 0, sizeof in); memset (L, 0, sizeof L); memset (R, 0, sizeof R);
     if (b == 0) in [0] = 1.f;
-    p.Mix (in, L, R, nFr);
+    p.Mix (in, in, L, R, nFr);
     for (ubyt4 i = 0; i < nFr; i++, n++) {
       if (!isfinite (L[i]) || !isfinite (R[i])) bad = true;
       double a = fabs (L[i]) > fabs (R[i]) ? fabs (L[i]) : fabs (R[i]);

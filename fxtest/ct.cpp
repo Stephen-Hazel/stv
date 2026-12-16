@@ -18,7 +18,7 @@ void run (ubyt4 frq, ubyte dly, ubyte rate, ubyte dep, ubyte fb, const char *nm)
     memset (L, 0, sizeof L); memset (R, 0, sizeof R);
     for (ubyt4 i = 0; i < nFr; i++)       // 440 Hz for 5 sec, then silence
       in [i] = (n+i < frq*5) ? 0.5 * sin (2*M_PI*440*(n+i)/frq) : 0;
-    c.Mix (in, L, R, nFr);
+    c.Mix (in, in, L, R, nFr);
     for (ubyt4 i = 0; i < nFr; i++, n++) {
       if (!isfinite (L[i]) || !isfinite (R[i])) bad = true;
       double a = fabs (L[i]) > fabs (R[i]) ? fabs (L[i]) : fabs (R[i]);

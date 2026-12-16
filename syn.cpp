@@ -721,11 +721,17 @@ ubyt4 Voice::Osc ()
 void Voice::Mix ()                     // da GUTS :)
 { ubyt4 i, len;
   smp   s, *mL = Sy._mixL,  *mR = Sy._mixR,
-           *f1 = Sy._fxIn1, *f2 = Sy._fxIn2, s1, s2, dL, dR;
+           *f1L = Sy._fx1L, *f1R = Sy._fx1R, *f2L = Sy._fx2L, *f2R = Sy._fx2R,
+           s1L, s1R, s2L, s2R, dL, dR;
   char *re;
    if (! _on)                         return;
    if (_snd == nullptr)    {End ();   return;}
-   s1 = _c->fx1 / 127.;   s2 = _c->fx2 / 127.;     // fx send levels
+// fx sends after pan.  * sqrt 2 cuz pan is constant power (center = .707
+// per side) - so a centered voice sends the same level as mono did
+   s1L = _panL * _c->fx1 / 127. * M_SQRT2;
+   s1R = _panR * _c->fx1 / 127. * M_SQRT2;
+   s2L = _panL * _c->fx2 / 127. * M_SQRT2;
+   s2R = _panR * _c->fx2 / 127. * M_SQRT2;
    dL = _panL * _c->dry / 127.;   dR = _panR * _c->dry / 127.;  // dry lvl
 
    _nPer++;                            // track how many bufs we did
@@ -735,8 +741,8 @@ void Voice::Mix ()                     // da GUTS :)
       s *= _amp;                       // amp it
       mL [i] += (s * dL);              // pan it (n dry level)
       mR [i] += (s * dR);
-      if (_c->fx1)  f1 [i] += (s * s1);  // fx sends
-      if (_c->fx2)  f2 [i] += (s * s2);
+      if (_c->fx1)  {f1L [i] += (s * s1L);   f1R [i] += (s * s1R);}  // sends
+      if (_c->fx2)  {f2L [i] += (s * s2L);   f2R [i] += (s * s2R);}
    }
    re = _eo.Mix (_on);                 // run our array of envs to output
    while (*re)  Re (*re++);
@@ -1062,10 +1068,10 @@ TStr s; DBG("Syn maxLevel=`s", R2Str (_maxLvl,s));
 
 
 void Syn::Render ()
-// voices already mixed into _mixL,R and fx sends _fxIn1,2
+// voices already mixed into _mixL,R and fx sends _fx1L,R _fx2L,R
 // now run fx n add their output into _mixL,R
-{  _fx [0].Mix (_fxIn1, _mixL, _mixR);
-   _fx [1].Mix (_fxIn2, _mixL, _mixR);
+{  _fx [0].Mix (_fx1L, _fx1R, _mixL, _mixR);
+   _fx [1].Mix (_fx2L, _fx2R, _mixL, _mixR);
 }
 
 
@@ -1078,7 +1084,8 @@ void Syn::PutWav (sbyt2 *out, ubyt4 len)
       if (_cur >= _nFr) {
 TRX("mixLR wipe");
          MemSet (_mixL,  0, sz);   MemSet (_mixR,  0, sz);
-         MemSet (_fxIn1, 0, sz);   MemSet (_fxIn2, 0, sz);
+         MemSet (_fx1L, 0, sz);   MemSet (_fx1R, 0, sz);
+         MemSet (_fx2L, 0, sz);   MemSet (_fx2R, 0, sz);
          for (i = 0;  i < _nVc;  i++) {
 TRX(" vc[`d].Mix",i);   _vc [i].Dump ();
             _vc [i].Mix ();
@@ -1104,7 +1111,8 @@ ubyt4 Syn::Mix (smp *buf, ubyt4 reqFr, ubyt4 maxFr)
   ubyt2 i;
   smp (*o)[2] = (smp (*)[2])buf;
    MemSet (mL, 0, sz);   MemSet (mR, 0, sz);
-   MemSet (Sy._fxIn1, 0, sz);   MemSet (Sy._fxIn2, 0, sz);
+   MemSet (Sy._fx1L, 0, sz);   MemSet (Sy._fx1R, 0, sz);
+   MemSet (Sy._fx2L, 0, sz);   MemSet (Sy._fx2R, 0, sz);
    Sy._lok.Grab ();
    for (i = 0;  i < Sy._nVc;  i++)  Sy._vc [i].Mix ();
    Sy.Render ();
@@ -1272,12 +1280,15 @@ TRX("   nFr=`d frq=`d", _nFr, _frq);
    _maxLvl = 1.0;
    _intp = new smp [_nFr];   _mixL = new smp [_nFr];
                              _mixR = new smp [_nFr];
-   _fxIn1 = new smp [_nFr];   _fxIn2 = new smp [_nFr];
+   _fx1L = new smp [_nFr];   _fx1R = new smp [_nFr];
+   _fx2L = new smp [_nFr];   _fx2R = new smp [_nFr];
    MemSet (_intp,  0, _nFr * sizeof (smp));
    MemSet (_mixL,  0, _nFr * sizeof (smp));
    MemSet (_mixR,  0, _nFr * sizeof (smp));
-   MemSet (_fxIn1, 0, _nFr * sizeof (smp));
-   MemSet (_fxIn2, 0, _nFr * sizeof (smp));
+   MemSet (_fx1L,  0, _nFr * sizeof (smp));
+   MemSet (_fx1R,  0, _nFr * sizeof (smp));
+   MemSet (_fx2L,  0, _nFr * sizeof (smp));
+   MemSet (_fx2R,  0, _nFr * sizeof (smp));
    _fx [0].Init (_frq, _nFr);   _fx [1].Init (_frq, _nFr);
    _fx [0].Pick (FX_PLT, FX_NONE, 0);       // defaults:  fx1 plate
    _fx [1].Pick (FX_CHO, FX_NONE, 0);       //            fx2 chorus
@@ -1295,7 +1306,7 @@ TRX("Syn::Quit bgn");
    WipeSnd ();
    if (_intp)  delete [] _intp;   if (_mixL)  delete [] _mixL;
                                   if (_mixR)  delete [] _mixR;
-   delete [] _fxIn1;   delete [] _fxIn2;
+   delete [] _fx1L;   delete [] _fx1R;   delete [] _fx2L;   delete [] _fx2R;
    _fx [0].Quit ();   _fx [1].Quit ();
 TRX("Syn::Quit end");
 }

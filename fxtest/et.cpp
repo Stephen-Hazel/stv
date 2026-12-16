@@ -17,7 +17,7 @@ template <class F> double sine (F &f, double hz, double amp, double secs,
   for (ubyt4 b = 0; b < FRQ*secs/NFR; b++) {
     memset (L,0,sizeof L); memset (R,0,sizeof R);
     for (ubyt4 i = 0; i < NFR; i++, n++) in [i] = amp * sin (2*M_PI*hz*n/FRQ);
-    f.Mix (in, L, R, NFR);
+    f.Mix (in, in, L, R, NFR);
     if (b > FRQ*secs/NFR/2)           // 2nd half - past the attack
       for (ubyt4 i = 0; i < NFR; i++) {
         if (!isfinite (L[i]) || !isfinite (R[i])) ok = false;
@@ -32,7 +32,7 @@ template <class F> void imp (F &f, double secs, double *e, ubyt4 nw,
   for (ubyt4 b = 0; b < FRQ*secs/NFR; b++) {
     memset (in,0,sizeof in); memset (L,0,sizeof L); memset (R,0,sizeof R);
     if (b == 0) in [0] = 1;
-    f.Mix (in, L, R, NFR);
+    f.Mix (in, in, L, R, NFR);
     for (ubyt4 i = 0; i < NFR; i++, n++) {
       if (!isfinite (L[i]) || !isfinite (R[i])) *ok = false;
       ubyt4 w = (ubyt4)(n * 1000. / FRQ / wms);
@@ -107,7 +107,7 @@ int main () {
     for (ubyt4 b = 0; b < FRQ*2/NFR; b++) {
       memset (L,0,sizeof L); memset (R,0,sizeof R);
       for (ubyt4 i = 0; i < NFR; i++) in [i] = .3 * sin (2*M_PI*3100.*(n+i)/FRQ);
-      d.Mix (in, L, R, NFR);
+      d.Mix (in, in, L, R, NFR);
       for (ubyt4 i = 0; i < NFR; i++, n++)  if (n >= FRQ) out [n-FRQ] = L [i]; }
     double tot = 0, har = 0;
     for (ubyt4 i = 0; i < FRQ; i++) tot += out[i]*out[i] / FRQ * 2;
@@ -128,7 +128,7 @@ int main () {
       memset (in,0,sizeof in); memset (L,0,sizeof L); memset (R,0,sizeof R);
       memset (L2,0,sizeof L2); memset (R2,0,sizeof R2);
       if (b == 0) in [0] = 1;
-      f.Mix (in, L, R); p.Mix (in, L2, R2, NFR);
+      f.Mix (in, in, L, R); p.Mix (in, in, L2, R2, NFR);
       for (ubyt4 i = 0; i < NFR; i++) d += fabs (L[i]-L2[i]) + fabs (R[i]-R2[i]); }
     printf ("Plate>flat EQ vs bare Plate: total diff %.3g (tiny)\n", d);
     // dist>delay keeps the dist:  first 100 ms (b4 any echo) same as dist
@@ -141,7 +141,7 @@ int main () {
         memset (L,0,sizeof L); memset (R,0,sizeof R);
         memset (L2,0,sizeof L2); memset (R2,0,sizeof R2);
         for (ubyt4 i = 0; i < NFR; i++, n++) in [i] = .3*sin (2*M_PI*220.*n/FRQ);
-        h.Mix (in, L, R);  k.Mix (in, L2, R2);
+        h.Mix (in, in, L, R);  k.Mix (in, in, L2, R2);
         for (ubyt4 i = 0; i < NFR; i++) {dd += fabs (L[i]-L2[i]); ee += fabs (L2[i]);} }
       printf ("Dist>Dly first 100ms vs Dist alone: diff %.3g of %.3g\n", dd, ee); }
     // speed: each engine, x realtime
@@ -155,7 +155,7 @@ int main () {
       clock_t c0 = clock ();
       for (ubyt4 b = 0; b < FRQ*10/NFR; b++) {
         for (ubyt4 i = 0; i < NFR; i++) in [i] = (b & 1) ? .1 : -.1;
-        memset (L,0,sizeof L); memset (R,0,sizeof R); g.Mix (in, L, R); }
+        memset (L,0,sizeof L); memset (R,0,sizeof R); g.Mix (in, in, L, R); }
       double s = (double)(clock () - c0) / CLOCKS_PER_SEC;
       printf ("speed %-8s %6.0fx realtime\n", k == 6 ? "hall" : k == 7 ? "gate" : nm[k], 10 / s);
       if (k == 7) g.Set (FX_RTYP, 0); }

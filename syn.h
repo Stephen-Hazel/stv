@@ -185,8 +185,9 @@ public:
    smp     _maxLvl;                    // max level we ever did
    ubyt4   _dth, _vcNo;                // dither pos, count of voices so far
    smp    *_intp, *_mixL, *_mixR;      // bufs: interpolation, mix left n right
-   smp    *_fxIn1, *_fxIn2;            // fx send bufs (mono)
-   FxProc  _fx [2];                    // fx processors on _fxIn1,2
+   smp    *_fx1L, *_fx1R,              // fx send bufs (stereo, after pan)
+          *_fx2L, *_fx2R;
+   FxProc  _fx [2];                    // fx processors on _fx1L,R _fx2L,R
    Arr<FxPre,64>   _fxPre;             // fx preset bank from fx.txt
 
    ThLock  _lok;                       // lock - so i don't step on _sn

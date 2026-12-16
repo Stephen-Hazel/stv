@@ -15,7 +15,7 @@ void run (ubyt4 frq, ubyte tl, ubyte tr, ubyte fb, ubyte wet, ubyt4 secs)
   for (ubyt4 b = 0, n = 0; b < frq*secs/nFr; b++) {
     memset (in, 0, sizeof in); memset (L, 0, sizeof L); memset (R, 0, sizeof R);
     if (b == 0) in [0] = 1.f;
-    d.Mix (in, L, R, nFr);
+    d.Mix (in, in, L, R, nFr);
     for (ubyt4 i = 0; i < nFr; i++, n++) {
       if (!isfinite (L[i]) || !isfinite (R[i]) || !isfinite (in[i])) bad = true;
       if (fabs (L[i]) > 1e-4 && nEcho < 4 && n > last + 10) {     // echo onsets L

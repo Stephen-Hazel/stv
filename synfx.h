@@ -13,8 +13,9 @@
 //    FxProc - DPM style fx processor:  2 slots of the above, routed
 //             series or parallel.  presets from device/syn/fx.txt
 //    SVF    - per voice lowpass filter (Andy Simper / Cytomic)
-//    (fx sends:  Voice::Mix adds into Syn _fxIn1,2;  Syn::Render runs
-//     _fx [0] on _fxIn1 n _fx [1] on _fxIn2)
+//    (fx sends:  Voice::Mix adds into Syn _fx1L,R n _fx2L,R after pan;
+//     Syn::Render runs _fx [0] on _fx1L,R n _fx [1] on _fx2L,R.  all fx
+//     have stereo in n stereo out)
 
 #pragma once
 
@@ -109,18 +110,18 @@ public:                                // without changin the tone
 
 
 class Plate {                          // Dattorro plate reverb
-// mono in => predelay => hpf 150 Hz, lpf 7 kHz (keeps tail clean - no
-// mud, no fizz) => 4 input allpasses =>
+// L,R in each => predelay => hpf 150 Hz, lpf 7 kHz (keeps tail clean -
+// no mud, no fizz) => 4 input allpasses => L into tank half 1, R into 0 =>
 // "tank" of 2 halves feedin each other in a figure 8.  each half:
 //    modulated allpass => delay1 => damping lpf => *decay =>
 //    allpass => delay2 => *decay => into other half
 // out L,R = 7 taps each from inside the tank, added n subtracted
    real  _sc;                          // frq / 29761 (paper's rate)
-   DLine _pre;                         // predelay
+   DLine _pre [2];                     // predelay  (L,R)
    ubyt4 _preLn;
-   smp   _bwZ, _hpZ;                   // input lpf, hpf states
+   smp   _bwZ [2], _hpZ [2];           // input lpf, hpf states  (L,R)
    smp   _lpA, _hpA;                   //           coefficients
-   APass _in  [4];                     // input diffusers
+   APass _in  [2][4];                  // input diffusers  (L,R)
    APass _apM [2];                     // tank L,R: modulated allpass
    DLine _dl1 [2];                     //           delay 1
    ubyt4 _t1  [2];
@@ -144,9 +145,12 @@ public:
      ubyt4 t [14] = {266, 2974, 1913, 1996, 1990,  187, 1066,
                      353, 3627, 1228, 2673, 2111,  335,  121};
       _sc = frq / 29761.;
-      _pre.Init (frq * 3 / 10);        // room fer max 254 ms
-      _in [0].Init (Sc (142), 0.75);    _in [1].Init (Sc (107), 0.75);
-      _in [2].Init (Sc (379), 0.625);   _in [3].Init (Sc (277), 0.625);
+      for (s = 0;  s < 2;  s++) {
+         _pre [s].Init (frq * 3 / 10);    // room fer max 254 ms
+         _in [s][0].Init (Sc (142), 0.75);    _in [s][1].Init (Sc (107), 0.75);
+         _in [s][2].Init (Sc (379), 0.625);   _in [s][3].Init (Sc (277), 0.625);
+         _bwZ [s] = _hpZ [s] = 0.;
+      }
       _exc = 16. * _sc;                // paper flips sign of tank allpass 1
       _apM [0].Init (Sc (672), -0.7, (ubyt4)_exc + 1);
       _apM [1].Init (Sc (908), -0.7, (ubyt4)_exc + 1);
@@ -158,7 +162,6 @@ public:
          _dmpZ [s] = 0.;
       }
       for (s = 0;  s < 14;  s++)  _tap [s] = Sc (t [s]);
-      _bwZ = _hpZ = 0.;
       _lpA = 1. - exp (-2. * M_PI * 7000. / frq);   // 1 pole lpf 7 kHz
       _hpA = 1. - exp (-2. * M_PI *  150. / frq);   // 1 pole hpf 150 Hz
       _lfo = 0.;   _lfoInc = 2. * M_PI * 1. / frq;     // 1 Hz
@@ -166,21 +169,24 @@ public:
    }
 
    void Quit ()
-   { ubyte s;
-      _pre.Quit ();
-      for (s = 0;  s < 4;  s++)  _in [s].Quit ();
+   { ubyte s, j;
+      for (s = 0;  s < 2;  s++) {
+         _pre [s].Quit ();
+         for (j = 0;  j < 4;  j++)  _in [s][j].Quit ();
+      }
       for (s = 0;  s < 2;  s++)  {_apM [s].Quit ();   _ap2 [s].Quit ();
                                   _dl1 [s].Quit ();   _dl2 [s].Quit ();}
    }
 
    void Wipe ()                        // silence - fer a fresh start
-   { ubyte s;
-      _pre.Wipe ();
-      for (s = 0;  s < 4;  s++)  _in [s]._dl.Wipe ();
+   { ubyte s, j;
+      for (s = 0;  s < 2;  s++) {
+         _pre [s].Wipe ();   _bwZ [s] = _hpZ [s] = 0.;
+         for (j = 0;  j < 4;  j++)  _in [s][j]._dl.Wipe ();
+      }
       for (s = 0;  s < 2;  s++)  {_apM [s]._dl.Wipe ();   _ap2 [s]._dl.Wipe ();
                                   _dl1 [s].Wipe ();       _dl2 [s].Wipe ();
                                   _dmpZ [s] = 0.;}
-      _bwZ = _hpZ = 0.;
    }
 
 // params from CCs  (0-127)
@@ -192,21 +198,25 @@ public:
    void Damp   (ubyte v)  {_damp  = v / 127. * 0.95;}  // 0 - .95
    void Wet    (ubyte v)  {_wet   = v / 127.;}
 
-   void Mix (smp *in, smp *mL, smp *mR, ubyt4 nFr)
+   void Mix (smp *iL, smp *iR, smp *mL, smp *mR, ubyt4 nFr)
    { ubyt4 i;
      ubyte s, j;
-     smp   x, v [2], md [2], yL, yR;
+     smp   x [2], v [2], md [2], yL, yR;
       for (i = 0;  i < nFr;  i++) {
-      // input:  predelay, hpf, lpf, 4 diffusers  (1e-18: denormals)
-         x = _pre.Get (_preLn) + 1e-18;   _pre.Put (in [i]);
-         _hpZ += _hpA * (x - _hpZ);   x -= _hpZ;  // hpf = x - its lows
-         _bwZ += _lpA * (x + 1e-18 - _bwZ);   x = _bwZ;
-         for (j = 0;  j < 4;  j++)  x = _in [j].Mix (x);
+      // input L,R:  predelay, hpf, lpf, 4 diffusers  (1e-18: denormals)
+         for (s = 0;  s < 2;  s++) {
+            x [s] = _pre [s].Get (_preLn) + 1e-18;
+            _pre [s].Put ((s ? iR : iL) [i]);
+            _hpZ [s] += _hpA * (x [s] - _hpZ [s]);   x [s] -= _hpZ [s];
+            _bwZ [s] += _lpA * (x [s] + 1e-18 - _bwZ [s]);   x [s] = _bwZ [s];
+            for (j = 0;  j < 4;  j++)  x [s] = _in [s][j].Mix (x [s]);
+         }
 
-      // tank:  each half gets x + other half's end (tiny 1e-18 stops
-      // denormals - super slow tiny floats - in the feedback)
-         v [0] = x + _decay * _dl2 [1].Get (_t2 [1]) + 1e-18;
-         v [1] = x + _decay * _dl2 [0].Get (_t2 [0]) + 1e-18;
+      // tank:  each half gets its input + other half's end (tiny 1e-18
+      // stops denormals - super slow tiny floats - in the feedback).
+      // yL's 1st taps are in half 1 so L goes there, R into half 0
+         v [0] = x [1] + _decay * _dl2 [1].Get (_t2 [1]) + 1e-18;
+         v [1] = x [0] + _decay * _dl2 [0].Get (_t2 [0]) + 1e-18;
          md [0] = _exc * sin (_lfo);   md [1] = _exc * cos (_lfo);
          if ((_lfo += _lfoInc) > 2. * M_PI)  _lfo -= 2. * M_PI;
          for (s = 0;  s < 2;  s++) {
@@ -234,26 +244,28 @@ public:
 };
 
 
-class Chorus {                         // stereo chorus from mono in
-// 2 taps off 1 delay line (like a Roland Juno).  a sine lfo wobbles
-// the delay of each tap around the middle m:  L at m + swing,
+class Chorus {                         // stereo chorus
+// L n R delay lines, a tap each (like a Roland Juno).  a sine lfo
+// wobbles the delay of each tap around the middle m:  L at m + swing,
 // R at m - swing.  wobbling delay = wobbling pitch, n when L goes sharp
-// R goes flat = wide.  L tap feeds back too (flangy if ya want)
+// R goes flat = wide.  each tap feeds back into its line (flangy if ya
+// want)
    ubyt4 _frq;
-   DLine _dl;
+   DLine _dl [2];                      // L,R
    real  _lfo, _lfoInc;                // lfo phase, inc per smp
    smp   _dly, _dep,                   // params:  base delay, depth in smps
          _fb,  _wet;                   //          feedback, level
 
 public:
    void Init (ubyt4 frq)
-   {  _frq = frq;   _dl.Init (frq * 40 / 1000 + 4);    // room fer 40 ms
-      _lfo = 0.;
+   {  _frq = frq;   _lfo = 0.;
+      _dl [0].Init (frq * 40 / 1000 + 4);              // room fer 40 ms
+      _dl [1].Init (frq * 40 / 1000 + 4);
       Dly (35);   Rate (41);   Depth (17);   FdBk (0);   Wet (100);
    }
 
-   void Quit ()  {_dl.Quit ();}
-   void Wipe ()  {_dl.Wipe ();}
+   void Quit ()  {_dl [0].Quit ();   _dl [1].Quit ();}
+   void Wipe ()  {_dl [0].Wipe ();   _dl [1].Wipe ();}
 
 // params from CCs  (0-127)
    void Dly   (ubyte v)                // .5 - 25.9 ms
@@ -265,14 +277,15 @@ public:
    void FdBk  (ubyte v)  {_fb  = v / 127. * 0.9;}      // 0 - .9
    void Wet   (ubyte v)  {_wet = v / 127.;}
 
-   void Mix (smp *in, smp *mL, smp *mR, ubyt4 nFr)
+   void Mix (smp *iL, smp *iR, smp *mL, smp *mR, ubyt4 nFr)
    { ubyt4 i;
      smp   s, h = _dep / 2., m = _dly + h, tL, tR;   // m +- h
       for (i = 0;  i < nFr;  i++) {
          s = h * sin (_lfo);                           // delay swing
          if ((_lfo += _lfoInc) > 2. * M_PI)  _lfo -= 2. * M_PI;
-         tL = _dl.GetF (m + s);   tR = _dl.GetF (m - s);
-         _dl.Put (in [i] + _fb * tL + 1e-18);          // 1e-18: denormals
+         tL = _dl [0].GetF (m + s);   tR = _dl [1].GetF (m - s);
+         _dl [0].Put (iL [i] + _fb * tL + 1e-18);      // 1e-18: denormals
+         _dl [1].Put (iR [i] + _fb * tR + 1e-18);
          mL [i] += _wet * tL;
          mR [i] += _wet * tR;
       }
@@ -314,7 +327,7 @@ public:
 
 
 class Delay {                          // stereo echo
-// L n R each get their own delay line n time.  the mono send goes in,
+// L n R each get their own delay line n time.  L,R send goes in,
 // what comes out the far end is the echo.  echo * feedback goes back in
 // (more echoes), thru a 1 pole lpf so each repeat gets darker (like old
 // dsp n tape)
@@ -344,7 +357,7 @@ public:
    void FdBk (ubyte v)  {_fb  = v / 127. * 0.9;}       // 0 - .9
    void Wet  (ubyte v)  {_wet = v / 127.;}
 
-   void Mix (smp *in, smp *mL, smp *mR, ubyt4 nFr)
+   void Mix (smp *iL, smp *iR, smp *mL, smp *mR, ubyt4 nFr)
    { ubyt4 i;
      ubyte s;
      smp   e [2];
@@ -352,7 +365,7 @@ public:
          for (s = 0;  s < 2;  s++) {
             e [s] = _dl [s].Get (_t [s]);              // the echo
             _lp [s] += _lpK * (e [s] - _lp [s]);       // darker
-            _dl [s].Put (in [i] + _fb * _lp [s] + 1e-18);   // 1e-18: denorm
+            _dl [s].Put ((s ? iR : iL) [i] + _fb * _lp [s] + 1e-18);
             e [s] *= _wet;
          }
          mL [i] += e [0];   mR [i] += e [1];
@@ -418,9 +431,9 @@ public:
 
 class EQ {                             // 2 band shelving eq
 // low shelf n high shelf, like the DPM's eq but with continuous freqs.
-// mono in => same to L,R.  an "insert" fx - see FxProc
+// L in => L out, R in => R out.  an "insert" fx - see FxProc
    real  _frq;
-   BiQ   _lo, _hi;
+   BiQ   _lo [2], _hi [2];             // L,R
    ubyte _lf, _lg, _hf, _hg;           // settings as CC valus
    smp   _wet;
 
@@ -428,8 +441,10 @@ class EQ {                             // 2 band shelving eq
    {  return (v < 64) ? (v - 64) / 64. * 12. : (v - 64) / 63. * 12.;  }
 
    void Re ()
-   {  _lo.LoSh (  30. * pow (1000. / 30., _lf / 127.), Db (_lg), _frq);
-      _hi.HiSh (1000. * pow (  16.,       _hf / 127.), Db (_hg), _frq);
+   {  for (ubyte s = 0;  s < 2;  s++) {
+         _lo [s].LoSh (  30. * pow (1000. / 30., _lf / 127.), Db (_lg), _frq);
+         _hi [s].HiSh (1000. * pow (  16.,       _hf / 127.), Db (_hg), _frq);
+      }
    }
 
 public:
@@ -437,7 +452,9 @@ public:
    {  _frq = frq;   _lf = 64;   _lg = 64;   _hf = 64;   _hg = 64;
       Re ();   Wet (127);                  // insert - unity by default
    }
-   void Wipe ()  {_lo.Wipe ();   _hi.Wipe ();}
+   void Wipe ()
+   {  _lo [0].Wipe ();   _hi [0].Wipe ();   _lo [1].Wipe ();   _hi [1].Wipe ();
+   }
 
 // params from CCs  (0-127)
    void LoF (ubyte v)  {_lf = v;   Re ();}         // 30 Hz - 1 kHz
@@ -446,11 +463,10 @@ public:
    void HiG (ubyte v)  {_hg = v;   Re ();}
    void Wet (ubyte v)  {_wet = v / 127.;}
 
-   void Mix (smp *in, smp *mL, smp *mR, ubyt4 nFr)
-   { real y;
-      for (ubyt4 i = 0;  i < nFr;  i++) {
-         y = _wet * _hi.Mix (_lo.Mix (in [i]));
-         mL [i] += y;   mR [i] += y;
+   void Mix (smp *iL, smp *iR, smp *mL, smp *mR, ubyt4 nFr)
+   {  for (ubyt4 i = 0;  i < nFr;  i++) {
+         mL [i] += _wet * _hi [0].Mix (_lo [0].Mix (iL [i]));
+         mR [i] += _wet * _hi [1].Mix (_lo [1].Mix (iR [i]));
       }
    }
 };
@@ -460,13 +476,14 @@ class FDN {                            // room / hall reverb
 // feedback delay network:  8 delay lines feedin each other thru a
 // householder matrix (each line gets itself minus 1/4 of all of em).
 // each line has a damping lpf n a gain set so it dies in rvTime.
-// in:  predelay => hpf, lpf => 4 diffusers => into all 8 lines
+// in:  L,R each:  predelay => hpf, lpf => 4 diffusers => L into the
+//      even lines (L's out taps), R into the odd ones (R's)
 // out: L,R = +- taps off the lines.  4 lines wobble a bit (less metal)
    real  _frq, _t60, _sz;
    ubyte _hall;                        // 0 room, 1 hall
-   DLine _pre;   ubyt4 _preLn;
-   real  _hpZ, _lpZ, _hpA, _lpA;       // input filters
-   APass _in [4];                      // input diffusers
+   DLine _pre [2];   ubyt4 _preLn;     // (L,R)
+   real  _hpZ [2], _lpZ [2], _hpA, _lpA;     // input filters  (L,R)
+   APass _in [2][4];                   // input diffusers  (L,R)
    DLine _dl [8];                      // the lines
    real  _ln [8], _g [8], _lp [8];     // length (smps), gain, lpf state
    real  _dmpK;                        // damping lpf coefficient
@@ -486,9 +503,11 @@ public:
    void Init (ubyt4 frq)
    { const real ap [4] = {4.7, 3.6, 12.7, 9.3},  ag [4] = {.7, .7, .6, .6};
       _frq = frq;   _hall = 1;
-      _pre.Init (frq * 3 / 10);
-      for (ubyte s = 0;  s < 4;  s++)
-         _in [s].Init ((ubyt4)(ap [s] / 1000. * frq), ag [s]);
+      for (ubyte s = 0;  s < 2;  s++) {
+         _pre [s].Init (frq * 3 / 10);
+         for (ubyte j = 0;  j < 4;  j++)
+            _in [s][j].Init ((ubyt4)(ap [j] / 1000. * frq), ag [j]);
+      }
       _mod = 0.0003 * frq;             // +- .3 ms
       for (ubyte s = 0;  s < 8;  s++)  // room fer 80 ms * size 2 + wobble
          _dl [s].Init ((ubyt4)(0.165 * frq + _mod + 4));
@@ -501,14 +520,18 @@ public:
    }
 
    void Quit ()
-   {  _pre.Quit ();
-      for (ubyte s = 0;  s < 4;  s++)  _in [s].Quit ();
+   {  for (ubyte s = 0;  s < 2;  s++) {
+         _pre [s].Quit ();
+         for (ubyte j = 0;  j < 4;  j++)  _in [s][j].Quit ();
+      }
       for (ubyte s = 0;  s < 8;  s++)  _dl [s].Quit ();
    }
 
    void Wipe ()
-   {  _pre.Wipe ();   _hpZ = _lpZ = 0.;
-      for (ubyte s = 0;  s < 4;  s++)  _in [s]._dl.Wipe ();
+   {  for (ubyte s = 0;  s < 2;  s++) {
+         _pre [s].Wipe ();   _hpZ [s] = _lpZ [s] = 0.;
+         for (ubyte j = 0;  j < 4;  j++)  _in [s][j]._dl.Wipe ();
+      }
       for (ubyte s = 0;  s < 8;  s++)  {_dl [s].Wipe ();   _lp [s] = 0.;}
    }
 
@@ -527,13 +550,16 @@ public:
    void Size  (ubyte v)  {_sz = 0.5 + v / 127. * 1.5;   Re ();}  // .5 - 2x
    void Wet   (ubyte v)  {_wet = v / 127.;}
 
-   void Mix (smp *in, smp *mL, smp *mR, ubyt4 nFr)
-   { real x, o [8], v [8], sum, md;
+   void Mix (smp *iL, smp *iR, smp *mL, smp *mR, ubyt4 nFr)
+   { real x [2], o [8], v [8], sum, md;
       for (ubyt4 i = 0;  i < nFr;  i++) {
-         x = _pre.Get (_preLn) + 1e-18;   _pre.Put (in [i]);
-         _hpZ += _hpA * (x - _hpZ);   x -= _hpZ;
-         _lpZ += _lpA * (x - _lpZ);   x  = _lpZ;
-         for (ubyte j = 0;  j < 4;  j++)  x = _in [j].Mix (x);
+         for (ubyte s = 0;  s < 2;  s++) {
+            x [s] = _pre [s].Get (_preLn) + 1e-18;
+            _pre [s].Put ((s ? iR : iL) [i]);
+            _hpZ [s] += _hpA * (x [s] - _hpZ [s]);   x [s] -= _hpZ [s];
+            _lpZ [s] += _lpA * (x [s] - _lpZ [s]);   x [s]  = _lpZ [s];
+            for (ubyte j = 0;  j < 4;  j++)  x [s] = _in [s][j].Mix (x [s]);
+         }
 
          md = _mod * sin (_lfo);
          if ((_lfo += _lfoInc) > 2. * M_PI)  _lfo -= 2. * M_PI;
@@ -547,7 +573,8 @@ public:
          for (ubyte s = 0;  s < 8;  s++)  sum += v [s];
          sum *= 0.25;                  // householder: v - 2/N * sum
          for (ubyte s = 0;  s < 8;  s++)
-            _dl [s].Put (v [s] - sum + ((s & 1) ? -0.35 : 0.35) * x + 1e-18);
+            _dl [s].Put (v [s] - sum + ((s & 1) ? -0.35 * x [1]
+                                                :  0.35 * x [0]) + 1e-18);
          mL [i] += 0.35 * _wet * (o [0] - o [2] + o [4] - o [6]);
          mR [i] += 0.35 * _wet * (o [1] - o [3] + o [5] - o [7]);
       }
@@ -556,14 +583,15 @@ public:
 
 
 class GateRv {                         // gated reverb - the 80s drum thing
-// a dense burst of echoes (taps off 1 delay line) that stops dead after
-// rvTime.  rvSize = density (# taps).  3 shapes:
+// a dense burst of echoes (taps off a delay line - L n R each have
+// their own line n taps) that stops dead after rvTime.  rvSize =
+// density (# taps).  3 shapes:
 //    0 Gate1 flat then cut   1 Gate2 dies away   2 Gate3 reverse (grows)
    real  _frq;
    ubyte _shp, _time, _size;
-   DLine _dl;
-   APass _in [3];
-   real  _lpZ, _lpK;                   // damping
+   DLine _dl [2];                      // (L,R)
+   APass _in [2][3];                   // (L,R)
+   real  _lpZ [2], _lpK;               // damping  (state L,R)
    ubyt4 _nTp,  _tp [2][48];           // # taps per side, tap delays
    real  _tg [2][48];                  // tap gains
    smp   _wet;
@@ -585,17 +613,26 @@ class GateRv {                         // gated reverb - the 80s drum thing
 public:
    void Init (ubyt4 frq)
    { const real ap [3] = {3.1, 4.3, 6.7};
-      _frq = frq;   _dl.Init ((ubyt4)(0.6 * frq));
-      for (ubyte s = 0;  s < 3;  s++)
-         _in [s].Init ((ubyt4)(ap [s] / 1000. * frq), 0.65);
+      _frq = frq;
+      for (ubyte s = 0;  s < 2;  s++) {
+         _dl [s].Init ((ubyt4)(0.6 * frq));
+         for (ubyte j = 0;  j < 3;  j++)
+            _in [s][j].Init ((ubyt4)(ap [j] / 1000. * frq), 0.65);
+      }
       _shp = 0;   _time = 40;   _size = 80;   Re ();
       Damp (65);   Wet (100);   Wipe ();
    }
    void Quit ()
-   {  _dl.Quit ();   for (ubyte s = 0;  s < 3;  s++)  _in [s].Quit ();  }
+   {  for (ubyte s = 0;  s < 2;  s++) {
+         _dl [s].Quit ();
+         for (ubyte j = 0;  j < 3;  j++)  _in [s][j].Quit ();
+      }
+   }
    void Wipe ()
-   {  _dl.Wipe ();   _lpZ = 0.;
-      for (ubyte s = 0;  s < 3;  s++)  _in [s]._dl.Wipe ();
+   {  for (ubyte s = 0;  s < 2;  s++) {
+         _dl [s].Wipe ();   _lpZ [s] = 0.;
+         for (ubyte j = 0;  j < 3;  j++)  _in [s][j]._dl.Wipe ();
+      }
    }
 
    void Shape (ubyte v)  {_shp  = (v > 2) ? 2 : v;   Re ();}
@@ -607,17 +644,17 @@ public:
                                                                    / _frq);  }
    void Wet   (ubyte v)  {_wet = v / 127.;}
 
-   void Mix (smp *in, smp *mL, smp *mR, ubyt4 nFr)
+   void Mix (smp *iL, smp *iR, smp *mL, smp *mR, ubyt4 nFr)
    { real x, y [2];
       for (ubyt4 i = 0;  i < nFr;  i++) {
-         x = in [i] + 1e-18;
-         for (ubyte j = 0;  j < 3;  j++)  x = _in [j].Mix (x);
-         _lpZ += _lpK * (x - _lpZ);
-         _dl.Put (_lpZ);
          for (ubyte s = 0;  s < 2;  s++) {
+            x = (s ? iR : iL) [i] + 1e-18;
+            for (ubyte j = 0;  j < 3;  j++)  x = _in [s][j].Mix (x);
+            _lpZ [s] += _lpK * (x - _lpZ [s]);
+            _dl [s].Put (_lpZ [s]);
             y [s] = 0.;
             for (ubyt4 j = 0;  j < _nTp;  j++)
-               y [s] += _tg [s][j] * _dl.Get (_tp [s][j]);
+               y [s] += _tg [s][j] * _dl [s].Get (_tp [s][j]);
          }
          mL [i] += _wet * y [0];   mR [i] += _wet * y [1];
       }
@@ -653,10 +690,10 @@ public:
    void Size   (ubyte v)  {                   _fdn.Size   (v);   _gt.Size  (v);}
    void Wet    (ubyte v)  {_plt.Wet    (v);   _fdn.Wet    (v);   _gt.Wet   (v);}
 
-   void Mix (smp *in, smp *mL, smp *mR, ubyt4 nFr)
-   {  if      (_typ == 0)  _plt.Mix (in, mL, mR, nFr);
-      else if (_typ <= 2)  _fdn.Mix (in, mL, mR, nFr);
-      else                 _gt.Mix  (in, mL, mR, nFr);
+   void Mix (smp *iL, smp *iR, smp *mL, smp *mR, ubyt4 nFr)
+   {  if      (_typ == 0)  _plt.Mix (iL, iR, mL, mR, nFr);
+      else if (_typ <= 2)  _fdn.Mix (iL, iR, mL, mR, nFr);
+      else                 _gt.Mix  (iL, iR, mL, mR, nFr);
    }
 };
 
@@ -664,32 +701,40 @@ public:
 class Exciter {                        // adds sparkle - highs get bent
 // highpass at xcFrq => soft clip makes new harmonics up there =>
 // highpass again (drop the junk underneath) => added to the input.
-// an "insert" fx
+// L in => L out, R in => R out.  an "insert" fx
    real _frq, _amt;
-   BiQ  _hp1, _hp2, _hp3;
+   BiQ  _hp1 [2], _hp2 [2], _hp3 [2];  // L,R
    smp  _wet;
 
 public:
    void Init (ubyt4 frq)  {_frq = frq;   Frq (40);   Amt (40);   Wet (127);}
-   void Wipe ()  {_hp1.Wipe ();   _hp2.Wipe ();   _hp3.Wipe ();}
+   void Wipe ()
+   {  for (ubyte s = 0;  s < 2;  s++)
+         {_hp1 [s].Wipe ();   _hp2 [s].Wipe ();   _hp3 [s].Wipe ();}
+   }
 
 // params from CCs  (0-127)
    void Frq (ubyte v)                  // 1.5k - 15k Hz
    { real f = 1500. * pow (10., v / 127.);
       if (f > 0.45 * _frq)  f = 0.45 * _frq;
-      _hp1.HiP (f, 0.707, _frq);   _hp2.HiP (f, 0.707, _frq);
-      _hp3.HiP (f, 0.707, _frq);
+      for (ubyte s = 0;  s < 2;  s++) {
+         _hp1 [s].HiP (f, 0.707, _frq);   _hp2 [s].HiP (f, 0.707, _frq);
+         _hp3 [s].HiP (f, 0.707, _frq);
+      }
    }
    void Amt (ubyte v)  {_amt = v / 127.;}
    void Wet (ubyte v)  {_wet = v / 127.;}
 
-   void Mix (smp *in, smp *mL, smp *mR, ubyt4 nFr)
-   { real h, y;
-      for (ubyt4 i = 0;  i < nFr;  i++) {
-         h = _hp2.Mix (_hp1.Mix (in [i]));
-         h = _hp3.Mix (tanh (4. * h) / 2.);
-         y = _wet * (in [i] + 2. * _amt * h);
-         mL [i] += y;   mR [i] += y;
+   void Mix (smp *iL, smp *iR, smp *mL, smp *mR, ubyt4 nFr)
+   { real h;
+     smp *in, *m;
+      for (ubyte s = 0;  s < 2;  s++) {
+         in = s ? iR : iL;   m = s ? mR : mL;
+         for (ubyt4 i = 0;  i < nFr;  i++) {
+            h = _hp2 [s].Mix (_hp1 [s].Mix (in [i]));
+            h = _hp3 [s].Mix (tanh (4. * h) / 2.);
+            m [i] += _wet * (in [i] + 2. * _amt * h);
+         }
       }
    }
 };
@@ -704,18 +749,19 @@ class Dist {                           // guitar amp distortion
 //    fender tone stack (Yeh n Smith's '59 Bassman model) on dsTone =>
 //    cabinet:  low cut, 110 Hz thump, 2.4k presence, steep roll off
 //    above 5k (a 4x12 speaker) => dc block => dsLvl
-// an "insert" fx.  mono in => same to L,R
+// an "insert" fx.  L in => L amp => L out, R same (2 amps, all state
+// [2] fer L,R;  coefficients shared)
    enum { NTP = 256, OS = 8 };         // fir taps, oversampling
    real  _frq, _g1, _g2;
-   BiQ   _hpIn, _mid, _cab [5];
+   BiQ   _hpIn [2], _mid [2], _cab [2][5];
    real  _fir [NTP];                   // halfband-ish lowpass fer up/down
-   real  _uH [NTP/OS], _dH [NTP];      // up n down fir histories
-   ubyt4 _uP, _dP;
-   real  _s1Hp, _s1Lp, _s2Hp, _s2Lp,   // between-stage filters
-         _hpK, _lp1K, _lp2K;
+   real  _uH [2][NTP/OS], _dH [2][NTP];   // up n down fir histories
+   ubyt4 _uP [2], _dP [2];
+   real  _s1Hp [2], _s1Lp [2], _s2Hp [2], _s2Lp [2],  // between-stage
+         _hpK, _lp1K, _lp2K;                          //   filters
    real  _tb [4], _ta [4],             // tone stack coefficients
-         _tx [3], _ty [3];             //            history
-   real  _dcX, _dcY;
+         _tx [2][3], _ty [2][3];       //            history
+   real  _dcX [2], _dcY [2];
    smp   _wet;
 
    static real Clip (real x)           // asymmetric soft clip
@@ -763,12 +809,13 @@ class Dist {                           // guitar amp distortion
       _ta [0] = 1.;
    }
 
-   real ToneMix (real x)               // 3rd order, direct form 1
-   { real y = _tb [0]*x + _tb [1]*_tx [0] + _tb [2]*_tx [1] + _tb [3]*_tx [2]
-                        - _ta [1]*_ty [0] - _ta [2]*_ty [1] - _ta [3]*_ty [2];
-      _tx [2] = _tx [1];   _tx [1] = _tx [0];   _tx [0] = x;
-      _ty [2] = _ty [1];   _ty [1] = _ty [0];   _ty [0] = y;
-      if (fabs (_ty [0]) < 1e-25)  _ty [0] = 0.;
+   real ToneMix (ubyte s, real x)      // 3rd order, direct form 1 (s=L,R)
+   { real *tx = _tx [s], *ty = _ty [s],
+           y = _tb [0]*x + _tb [1]*tx [0] + _tb [2]*tx [1] + _tb [3]*tx [2]
+                         - _ta [1]*ty [0] - _ta [2]*ty [1] - _ta [3]*ty [2];
+      tx [2] = tx [1];   tx [1] = tx [0];   tx [0] = x;
+      ty [2] = ty [1];   ty [1] = ty [0];   ty [0] = y;
+      if (fabs (ty [0]) < 1e-25)  ty [0] = 0.;
       return y;
    }
 
@@ -786,13 +833,15 @@ public:
          sum += _fir [i];
       }
       for (i = 0;  i < NTP;  i++)  _fir [i] /= sum;  // unity dc gain
-      _hpIn.HiP (100., 0.707, frq);
-      _mid.Peak (720., 6., 0.8, frq);
-      _cab [0].HiP (  80., 0.707,      frq);
-      _cab [1].Peak (110., 4.,  1.4,   frq);
-      _cab [2].Peak (2400., 3., 1.,    frq);
-      _cab [3].LoP (5000., 0.707,      frq);
-      _cab [4].LoP (5000., 1.1,        frq);
+      for (ubyte s = 0;  s < 2;  s++) {
+         _hpIn [s].HiP (100., 0.707, frq);
+         _mid [s].Peak (720., 6., 0.8, frq);
+         _cab [s][0].HiP (  80., 0.707,      frq);
+         _cab [s][1].Peak (110., 4.,  1.4,   frq);
+         _cab [s][2].Peak (2400., 3., 1.,    frq);
+         _cab [s][3].LoP (5000., 0.707,      frq);
+         _cab [s][4].LoP (5000., 1.1,        frq);
+      }
       _hpK  = 1. - exp (-2. * M_PI *   20. / (frq * OS));
       _lp1K = 1. - exp (-2. * M_PI * 9000. / (frq * OS));
       _lp2K = 1. - exp (-2. * M_PI * 7000. / (frq * OS));
@@ -800,11 +849,14 @@ public:
    }
 
    void Wipe ()
-   {  _hpIn.Wipe ();   _mid.Wipe ();
-      for (ubyte i = 0;  i < 5;  i++)  _cab [i].Wipe ();
+   {  for (ubyte s = 0;  s < 2;  s++) {
+         _hpIn [s].Wipe ();   _mid [s].Wipe ();
+         for (ubyte i = 0;  i < 5;  i++)  _cab [s][i].Wipe ();
+         _uP [s] = _dP [s] = 0;
+         _s1Hp [s] = _s1Lp [s] = _s2Hp [s] = _s2Lp [s] = 0.;
+         _dcX [s] = _dcY [s] = 0.;
+      }
       MemSet (_uH, 0, sizeof (_uH));   MemSet (_dH, 0, sizeof (_dH));
-      _uP = _dP = 0;
-      _s1Hp = _s1Lp = _s2Hp = _s2Lp = _dcX = _dcY = 0.;
       MemSet (_tx, 0, sizeof (_tx));   MemSet (_ty, 0, sizeof (_ty));
    }
 
@@ -819,33 +871,33 @@ public:
    }
    void Wet (ubyte v)  {_wet = v / 127.;}
 
-   void Mix (smp *in, smp *mL, smp *mR, ubyt4 nFr)
+   void Mix (smp *iL, smp *iR, smp *mL, smp *mR, ubyt4 nFr)
    { real x, u, a, y;
      ubyt4 i, p, k, n;
-      for (i = 0;  i < nFr;  i++) {
-         x = _mid.Mix (_hpIn.Mix (in [i]));
-         _uH [_uP] = x;                // up:  zero stuffed, polyphase
+      for (ubyte s = 0;  s < 2;  s++)  for (i = 0;  i < nFr;  i++) {
+         x = _mid [s].Mix (_hpIn [s].Mix ((s ? iR : iL) [i]));
+         _uH [s][_uP [s]] = x;         // up:  zero stuffed, polyphase
          for (p = 0;  p < OS;  p++) {
             for (u = 0., k = 0;  k < NTP/OS;  k++)
-               u += _fir [k*OS + p] * _uH [(_uP + NTP/OS - k) % (NTP/OS)];
+               u += _fir [k*OS + p] *
+                    _uH [s][(_uP [s] + NTP/OS - k) % (NTP/OS)];
             u *= OS;
             a = Clip (u * _g1);                       // stage 1
-            _s1Hp += _hpK  * (a - _s1Hp);   a -= _s1Hp;
-            _s1Lp += _lp1K * (a - _s1Lp);   a  = _s1Lp;
+            _s1Hp [s] += _hpK  * (a - _s1Hp [s]);   a -= _s1Hp [s];
+            _s1Lp [s] += _lp1K * (a - _s1Lp [s]);   a  = _s1Lp [s];
             a = Clip (a * _g2);                       // stage 2
-            _s2Hp += _hpK  * (a - _s2Hp);   a -= _s2Hp;
-            _s2Lp += _lp2K * (a - _s2Lp);   a  = _s2Lp;
-            _dH [_dP] = a;   _dP = (_dP + 1) % NTP;
+            _s2Hp [s] += _hpK  * (a - _s2Hp [s]);   a -= _s2Hp [s];
+            _s2Lp [s] += _lp2K * (a - _s2Lp [s]);   a  = _s2Lp [s];
+            _dH [s][_dP [s]] = a;   _dP [s] = (_dP [s] + 1) % NTP;
          }
-         _uP = (_uP + 1) % (NTP/OS);
+         _uP [s] = (_uP [s] + 1) % (NTP/OS);
          for (y = 0., n = 0;  n < NTP;  n++)          // down: every 8th
-            y += _fir [n] * _dH [(_dP + NTP - 1 - n) % NTP];
-         y = ToneMix (y);
-         for (n = 0;  n < 5;  n++)  y = _cab [n].Mix (y);
-         _dcY = y - _dcX + 0.995 * _dcY;   _dcX = y;  // dc block
-         if (fabs (_dcY) < 1e-25)  _dcY = 0.;
-         y = 0.6 * _wet * _dcY;
-         mL [i] += y;   mR [i] += y;
+            y += _fir [n] * _dH [s][(_dP [s] + NTP - 1 - n) % NTP];
+         y = ToneMix (s, y);
+         for (n = 0;  n < 5;  n++)  y = _cab [s][n].Mix (y);
+         _dcY [s] = y - _dcX [s] + 0.995 * _dcY [s];   _dcX [s] = y;  // dc
+         if (fabs (_dcY [s]) < 1e-25)  _dcY [s] = 0.;              // block
+         (s ? mR : mL) [i] += 0.6 * _wet * _dcY [s];
       }
    }
 };
@@ -864,8 +916,8 @@ class FxProc {                         // 1 DPM style fx processor
 //            but if a or b is an "insert" fx (eq, exciter, dist) it's a
 //            chain:  b gets just a's out.  out = b if b's an insert (it
 //            shapes a) else a + b  (like dist then its echoes).
-//            an insert after a stereo fx runs L n R separately (2 of em)
 //    1 par - a n b both get the send.    out = a + b
+// all stereo:  send L,R in, every fx keeps L n R apart
 // out * _lvl gets added into syn's mix.  each FxProc has its own fx so
 // both can run a plate (or whatever) at once
    ubyt4  _nFr;
@@ -874,19 +926,20 @@ class FxProc {                         // 1 DPM style fx processor
    Delay   _dly;
    Reverb  _rv;
    Chorus  _cho;
-   EQ      _eq [2];                    // inserts:  [1] only fer R of a
-   Exciter _xc [2];                    //    stereo fx in slot a
-   Dist    _ds [2];
-   smp   *_aL, *_aR, *_bIn, *_oL, *_oR; // bufs:  a's out, b's in, our out
+   EQ      _eq;                        // inserts
+   Exciter _xc;
+   Dist    _ds;
+   smp   *_aL, *_aR, *_bInL, *_bInR,   // bufs:  a's out, b's in, our out
+         *_oL, *_oR;
 
-   void Run (ubyte fx, smp *in, smp *oL, smp *oR, ubyte s = 0) // run 1 slot
+   void Run (ubyte fx, smp *iL, smp *iR, smp *oL, smp *oR)   // run 1 slot
    {  switch (fx) {
-         case FX_DLY:  _dly.Mix (in, oL, oR, _nFr);   break;
-         case FX_PLT:  _rv.Mix  (in, oL, oR, _nFr);   break;
-         case FX_CHO:  _cho.Mix (in, oL, oR, _nFr);   break;
-         case FX_EQ:   _eq [s].Mix (in, oL, oR, _nFr);   break;
-         case FX_XC:   _xc [s].Mix (in, oL, oR, _nFr);   break;
-         case FX_DS:   _ds [s].Mix (in, oL, oR, _nFr);   break;
+         case FX_DLY:  _dly.Mix (iL, iR, oL, oR, _nFr);   break;
+         case FX_PLT:  _rv.Mix  (iL, iR, oL, oR, _nFr);   break;
+         case FX_CHO:  _cho.Mix (iL, iR, oL, oR, _nFr);   break;
+         case FX_EQ:   _eq.Mix  (iL, iR, oL, oR, _nFr);   break;
+         case FX_XC:   _xc.Mix  (iL, iR, oL, oR, _nFr);   break;
+         case FX_DS:   _ds.Mix  (iL, iR, oL, oR, _nFr);   break;
       }
    }
 
@@ -899,17 +952,18 @@ public:
    void Init (ubyt4 frq, ubyt4 nFr)
    {  _nFr = nFr;
       _dly.Init (frq);   _rv.Init (frq);   _cho.Init (frq);
-      for (ubyte s = 0;  s < 2;  s++)
-         {_eq [s].Init (frq);   _xc [s].Init (frq);   _ds [s].Init (frq);}
-      _aL = new smp [nFr];   _aR = new smp [nFr];   _bIn = new smp [nFr];
-      _oL = new smp [nFr];   _oR = new smp [nFr];
+      _eq.Init (frq);    _xc.Init (frq);   _ds.Init (frq);
+      _aL   = new smp [nFr];   _aR   = new smp [nFr];
+      _bInL = new smp [nFr];   _bInR = new smp [nFr];
+      _oL   = new smp [nFr];   _oR   = new smp [nFr];
       _a = _b = FX_NONE;   _rte = 0;   _lvl = 1.;
    }
 
    void Quit ()
    {  _dly.Quit ();   _rv.Quit ();   _cho.Quit ();
-      delete [] _aL;   delete [] _aR;   delete [] _bIn;
-      delete [] _oL;   delete [] _oR;
+      delete [] _aL;     delete [] _aR;
+      delete [] _bInL;   delete [] _bInR;
+      delete [] _oL;     delete [] _oR;
    }
 
    void Pick (ubyte a, ubyte b, ubyte rte)               // slots n route
@@ -917,11 +971,9 @@ public:
       if (! Has (FX_DLY))  _dly.Wipe ();                // wipe unused fx
       if (! Has (FX_PLT))  _rv.Wipe ();                 // so they start
       if (! Has (FX_CHO))  _cho.Wipe ();                // fresh later
-      for (ubyte s = 0;  s < 2;  s++) {
-         if (! Has (FX_EQ))   _eq [s].Wipe ();
-         if (! Has (FX_XC))   _xc [s].Wipe ();
-         if (! Has (FX_DS))   _ds [s].Wipe ();
-      }
+      if (! Has (FX_EQ))   _eq.Wipe ();
+      if (! Has (FX_XC))   _xc.Wipe ();
+      if (! Has (FX_DS))   _ds.Wipe ();
    }
 
    void Set (ubyte cc, ubyte v)        // a setting (from CC or preset)
@@ -944,17 +996,17 @@ public:
          case FX_DTIMR: _dly.Time   (1, v);           break;
          case FX_DFB:   _dly.FdBk   (v);              break;
          case FX_DLVL:  _dly.Wet    (v);              break;
-         case FX_EQLF:  {_eq [0].LoF (v);   _eq [1].LoF (v);}  break;
-         case FX_EQLG:  {_eq [0].LoG (v);   _eq [1].LoG (v);}  break;
-         case FX_EQHF:  {_eq [0].HiF (v);   _eq [1].HiF (v);}  break;
-         case FX_EQHG:  {_eq [0].HiG (v);   _eq [1].HiG (v);}  break;
-         case FX_EQLV:  {_eq [0].Wet (v);   _eq [1].Wet (v);}  break;
-         case FX_XFRQ:  {_xc [0].Frq (v);   _xc [1].Frq (v);}  break;
-         case FX_XAMT:  {_xc [0].Amt (v);   _xc [1].Amt (v);}  break;
-         case FX_XLVL:  {_xc [0].Wet (v);   _xc [1].Wet (v);}  break;
-         case FX_DAMT:  {_ds [0].Amt (v);   _ds [1].Amt (v);}  break;
-         case FX_DTON:  {_ds [0].ToneV (v);   _ds [1].ToneV (v);}  break;
-         case FX_DLVL2: {_ds [0].Wet (v);   _ds [1].Wet (v);}  break;
+         case FX_EQLF:  _eq.LoF (v);  break;
+         case FX_EQLG:  _eq.LoG (v);  break;
+         case FX_EQHF:  _eq.HiF (v);  break;
+         case FX_EQHG:  _eq.HiG (v);  break;
+         case FX_EQLV:  _eq.Wet (v);  break;
+         case FX_XFRQ:  _xc.Frq (v);  break;
+         case FX_XAMT:  _xc.Amt (v);  break;
+         case FX_XLVL:  _xc.Wet (v);  break;
+         case FX_DAMT:  _ds.Amt (v);  break;
+         case FX_DTON:  _ds.ToneV (v);  break;
+         case FX_DLVL2: _ds.Wet (v);  break;
       }
    }
 
@@ -963,34 +1015,27 @@ public:
       for (ubyte i = 0;  i < p->n;  i++)  Set (p->cc [i], p->v [i]);
    }
 
-   void Mix (smp *in, smp *mL, smp *mR)
+   void Mix (smp *iL, smp *iR, smp *mL, smp *mR)
    { ubyt4 i, sz = _nFr * sizeof (smp);
       if ((_a == FX_NONE) && (_b == FX_NONE))  return;
       MemSet (_aL, 0, sz);   MemSet (_aR, 0, sz);
       MemSet (_oL, 0, sz);   MemSet (_oR, 0, sz);
-      Run (_a, in, _aL, _aR);
+      Run (_a, iL, iR, _aL, _aR);
       if ((_rte == 0) && (_a != FX_NONE) && (_b != FX_NONE) &&
           (Ins (_a) || Ins (_b))) {    // ser w an insert:  chain
-         if (Ins (_b) && ! Ins (_a)) { // stereo a:  b on L n R apart
-            Run (_b, _aL, _oL, _bIn, 0);           // (_bIn gets junk)
-            Run (_b, _aR, _bIn, _oR, 1);
-         }
-         else {                        // mono a (L = R)
-            for (i = 0;  i < _nFr;  i++)  _bIn [i] = _aL [i];
-            Run (_b, _bIn, _oL, _oR);  // out = b
-         }
-         if (! Ins (_b))               //     + a  if b's not an insert
+         Run (_b, _aL, _aR, _oL, _oR); // b gets just a's out
+         if (! Ins (_b))               // out = b  + a if b's not an insert
             for (i = 0;  i < _nFr;  i++)  {_oL [i] += _aL [i];
                                            _oR [i] += _aR [i];}
       }
       else {
          if (_rte == 0) {              // ser:  b gets send + a's out
-            for (i = 0;  i < _nFr;  i++)  _bIn [i] = in [i] +
-                                                 0.5 * (_aL [i] + _aR [i]);
-            Run (_b, _bIn, _oL, _oR);
+            for (i = 0;  i < _nFr;  i++)  {_bInL [i] = iL [i] + _aL [i];
+                                           _bInR [i] = iR [i] + _aR [i];}
+            Run (_b, _bInL, _bInR, _oL, _oR);
          }
          else
-            Run (_b, in, _oL, _oR);
+            Run (_b, iL, iR, _oL, _oR);
          for (i = 0;  i < _nFr;  i++)  {_oL [i] += _aL [i];   // out = a + b
                                         _oR [i] += _aR [i];}
       }

@@ -17,7 +17,7 @@ int main () {
   for (ubyt4 b = 0; b < frq*secs/nFr; b++) {
     memset (in, 0, sizeof in); memset (L, 0, sizeof L); memset (R, 0, sizeof R);
     if (b == 0) in [0] = 1.f;
-    p.Mix (in, L, R, nFr);
+    p.Mix (in, in, L, R, nFr);
     for (ubyt4 i = 0; i < nFr; i++, n++) {
       if (!isfinite (L[i]) || !isfinite (R[i])) bad = true;
       double a = fabs (L[i]) > fabs (R[i]) ? fabs (L[i]) : fabs (R[i]);

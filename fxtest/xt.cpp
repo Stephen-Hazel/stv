@@ -13,7 +13,7 @@ Res go (FxProc &f, double t0, double t1, ubyt4 secs = 3)
   for (ubyt4 b = 0, n = 0; b < FRQ*secs/NFR; b++) {
     memset (in,0,sizeof in); memset (L,0,sizeof L); memset (R,0,sizeof R);
     if (b == 0) in [0] = 1;
-    f.Mix (in, L, R);
+    f.Mix (in, in, L, R);
     for (ubyt4 i = 0; i < NFR; i++, n++) {
       if (!isfinite (L[i]) || !isfinite (R[i])) r.ok = false;
       r.eL += L[i]*L[i]; r.eR += R[i]*R[i];
@@ -31,7 +31,7 @@ int main () {
       memset (in,0,sizeof in); memset (L1,0,sizeof L1); memset (R1,0,sizeof R1);
       memset (L2,0,sizeof L2); memset (R2,0,sizeof R2);
       if (b == 0) in [0] = 1;
-      f.Mix (in, L1, R1); p.Mix (in, L2, R2, NFR);
+      f.Mix (in, in, L1, R1); p.Mix (in, in, L2, R2, NFR);
       for (ubyt4 i = 0; i < NFR; i++) d += fabs (L1[i]-L2[i]) + fabs (R1[i]-R2[i]); }
     printf ("1 ser plate-only vs bare Plate: total diff %.3g\n", d); }
   // 2. route cc: 63 -> ser, 64 -> par  (no dual any more)
