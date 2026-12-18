@@ -4,6 +4,7 @@
 typedef unsigned char ubyte; typedef unsigned int ubyt4; typedef double real;
 typedef float smp; typedef char WStr [32];
 #define MemSet memset
+#define MemCp  memcpy
 #include "../synfx.h"
 const ubyt4 FRQ = 48000, NFR = 64;
 // run impulse for secs, return energy of L,R in window [t0,t1) ms
@@ -34,27 +35,32 @@ int main () {
       f.Mix (in, in, L1, R1); p.Mix (in, in, L2, R2, NFR);
       for (ubyt4 i = 0; i < NFR; i++) d += fabs (L1[i]-L2[i]) + fabs (R1[i]-R2[i]); }
     printf ("1 ser plate-only vs bare Plate: total diff %.3g\n", d); }
-  // 2. route cc: 63 -> ser, 64 -> par  (no dual any more)
-  f.Pick (FX_DLY, FX_PLT, 1);  f.Set (FX_DFB, 0);
-  f.Set (FX_RTE1, 63);  Res r2s = go (f, 400, 700);
-  f.Set (FX_RTE1, 64);  Res r2p = go (f, 400, 700);
-  printf ("2 rte cc 63 ser %.4f  cc 64 par %.4f  (ser > par)\n",
+  // 2. route from the preset:  rte 0 ser, 1 par  (no route CC now)
+  FxPre p2 = {"t", {FX_DLY, FX_PLT, FX_NONE}, 0, 127, 127, 1,
+              {FP_DFB}, {0}};
+  f.Load (&p2);  Res r2s = go (f, 400, 700);
+  p2.rte = 1;  f.Load (&p2);  Res r2p = go (f, 400, 700);
+  printf ("2 preset rte 0 ser %.4f  rte 1 par %.4f  (ser > par)\n",
           r2s.eLwin + r2s.eRwin, r2p.eLwin + r2p.eRwin);
   // 3. ser dly>plate: reverb energy after the echo (window 320-600ms) vs par
-  f.Set (FX_DFB, 0);
+  f.Set (FP_DFB, 0);
   f.Pick (FX_DLY, FX_PLT, 0); Res s = go (f, 400, 700);
   f.Pick (FX_DLY, FX_PLT, 1); Res q = go (f, 400, 700);
   printf ("3 window 400-700ms energy: ser %.4f  par %.4f  (ser > par: echo got reverb) ok=%d%d\n",
           s.eLwin + s.eRwin, q.eLwin + q.eRwin, s.ok, q.ok);
   // 4. levels: fx1Lvl 0 -> silent
-  f.Set (FX_LVL1, 0); Res z = go (f, 0, 3000);
+  f.Lvl (0); Res z = go (f, 0, 3000);
   printf ("4 level 0 energy %.3g\n", z.eL + z.eR);
-  f.Set (FX_LVL1, 127);
-  // 5. preset load w all fx, route via Set, none/none skip
-  FxPre pr = {"t", FX_CHO, FX_PLT, 1, 3, {FX_CRATE, FX_TIME, FX_RTE1}, {20, 100, 127}};
-  f.Load (&pr); Res c = go (f, 0, 3000);
-  printf ("5 preset cho+plate then rte cc 127 -> route %s ok=%d energy %.3f\n",
-          "par", c.ok, c.eL + c.eR);
+  f.Lvl (127);
+  // 5. preset load:  cho+plate par, settings.  then its level (fxLvl)
+  FxPre pr = {"t", {FX_CHO, FX_PLT, FX_NONE}, 1, 127, 127, 2,
+              {FP_CRATE, FP_TIME}, {20, 100}};
+  f.Pick (FX_NONE, FX_NONE, 0);  f.Load (&pr); Res c = go (f, 0, 3000);
+  printf ("5 preset cho+plate par ok=%d energy %.3f\n", c.ok, c.eL + c.eR);
+  f.Lvl (0);  f.Pick (FX_NONE, FX_NONE, 0);       // wipe tails
+  pr.lvl = 64;  f.Load (&pr);  Res h = go (f, 0, 3000);
+  printf ("5b preset fxLvl 64 (after Lvl 0) energy %.3f (~1/4 of 5)\n",
+          h.eL + h.eR);
   f.Pick (FX_NONE, FX_NONE, 0); Res n = go (f, 0, 1000);
   printf ("6 none/none energy %.3g\n", n.eL + n.eR);
   f.Quit (); p.Quit ();

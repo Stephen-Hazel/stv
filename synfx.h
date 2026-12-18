@@ -10,55 +10,66 @@
 //    Reverb - plate, room, hall or gate in 1 slot (rvType)
 //    Exciter- sparkle
 //    Dist   - guitar amp:  8x oversampled clip stages, tone stack, cab
+//    FxEng  - 1 of each engine above, n Set () fer their params
 //    FxProc - DPM style fx processor:  2 slots of the above, routed
 //             series or parallel.  presets from device/syn/fx.txt
+//    FxChn  - a channel's insert chain:  3 slots in series.  presets
+//             from device/syn/fx_ch.txt
 //    SVF    - per voice lowpass filter (Andy Simper / Cytomic)
 //    (fx sends:  Voice::Mix adds into Syn _fx1L,R n _fx2L,R after pan;
-//     Syn::Render runs _fx [0] on _fx1L,R n _fx [1] on _fx2L,R.  all fx
-//     have stereo in n stereo out)
+//     Syn::Render runs _fx [0] on _fx1L,R n _fx [1] on _fx2L,R.
+//     all fx have stereo in n out.
+//     a channel w an insert chain mixes its voices into its FxChn's buf
+//     instead;  Render runs the chain, then does its dry n sends)
 
 #pragma once
 
 // CC map fer fx - made up - remap em here (n in ccout.txt)
-// 99-127 are fx settings (minus 120,121,123 - snd/ctl/note off).
-// Syn::Put sends em to both FxProcs - see FxSet ()
+// engine settings aren't CCs:  they come from fx.txt / fx_ch.txt lines
+// or fxDest + fxParm + fxData
 const ubyte FX_SEND1 =  91,            // per channel: send to fx1
             FX_DRY   =  92,            // per channel: dry level (not sends)
             FX_SEND2 =  93,            // per channel: send to fx2
-            FX_PRE1  =  94,            // global: fx1 preset # (fx.txt line)
-            FX_PRE2  =  95,            // global: fx2 preset #
-            FX_RTE1  =  96,            // global: fx1 route ser/par
+            FX_SET1  =  94,            // global: fx1 preset # (fx.txt line)
+            FX_SET2  =  95,            // global: fx2 preset #  (0 = none)
+            FX_CH    =  96,            // per channel: insert chain #
+                                       //   (fx_ch.txt line, 0 = none)
             FX_LVL1  =  97,            // global: fx1 level
             FX_LVL2  =  98,            // global: fx2 level
-            FX_RTYP  =  99,            // global: reverb type 0-5
-            FX_RSIZ  = 100,            // global: reverb size
-            FX_TIME  = 101,            // global: reverb time (decay)
-            FX_DAMP  = 102,            // global: reverb damping (darker)
-            FX_PRE   = 103,            // global: reverb predelay
-            FX_RLVL  = 104,            // global: reverb level
-            FX_CRATE = 105,            // global: chorus rate
-            FX_CDEP  = 106,            // global: chorus depth
-            FX_CDLY  = 107,            // global: chorus delay
-            FX_CFB   = 108,            // global: chorus feedback
-            FX_CLVL  = 109,            // global: chorus level
-            FX_DTIML = 110,            // global: delay time L
-            FX_DTIMR = 111,            // global: delay time R
-            FX_DFB   = 112,            // global: delay feedback
-            FX_DLVL  = 113,            // global: delay level
-            FX_EQLF  = 114,            // global: eq low shelf freq
-            FX_EQLG  = 115,            // global: eq low shelf gain
-            FX_EQHF  = 116,            // global: eq high shelf freq
-            FX_EQHG  = 117,            // global: eq high shelf gain
-            FX_EQLV  = 118,            // global: eq level
-            FX_XFRQ  = 119,            // global: exciter freq
-            FX_XAMT  = 122,            // global: exciter amount
-            FX_XLVL  = 124,            // global: exciter level
-            FX_DAMT  = 125,            // global: distortion drive
-            FX_DTON  = 126,            // global: distortion tone
-            FX_DLVL2 = 127;            // global: distortion level
+            FX_DEST  =  99,            // per channel: fxData goes to
+                                       //   0 = our chain, 1 = fx1, 2 = fx2
+            FX_PARM  = 100,            // per channel: param (FP_) to set
+            FX_DATA  = 101,            // per channel: set it
+            FX_CHMIX = 102;            // per channel: chain wet/dry mix
 
-inline bool FxSet (ubyte cc)           // an fx setting cc?  (both FxProcs)
-{  return (cc >= FX_RTYP) && (cc != 120) && (cc != 121) && (cc != 123);  }
+// fx params (fxParm valus) - each one hits 1 engine
+const ubyte FP_RTYP  =  0,             // reverb type 0-5
+            FP_RSIZ  =  1,             // reverb size
+            FP_TIME  =  2,             // reverb time (decay)
+            FP_DAMP  =  3,             // reverb damping (darker)
+            FP_PRE   =  4,             // reverb predelay
+            FP_RLVL  =  5,             // reverb level
+            FP_CRATE =  6,             // chorus rate
+            FP_CDEP  =  7,             // chorus depth
+            FP_CDLY  =  8,             // chorus delay
+            FP_CFB   =  9,             // chorus feedback
+            FP_CLVL  = 10,             // chorus level
+            FP_DTIML = 11,             // delay time L
+            FP_DTIMR = 12,             // delay time R
+            FP_DFB   = 13,             // delay feedback
+            FP_DLVL  = 14,             // delay level
+            FP_EQLF  = 15,             // eq low shelf freq
+            FP_EQLG  = 16,             // eq low shelf gain
+            FP_EQHF  = 17,             // eq high shelf freq
+            FP_EQHG  = 18,             // eq high shelf gain
+            FP_EQLV  = 19,             // eq level
+            FP_XFRQ  = 20,             // exciter freq
+            FP_XAMT  = 21,             // exciter amount
+            FP_XLVL  = 22,             // exciter level
+            FP_DAMT  = 23,             // distortion drive
+            FP_DTON  = 24,             // distortion tone
+            FP_DLVL2 = 25,             // distortion level
+            FP_N     = 26;             // # params
 
 const ubyte FX_NONE = 0,  FX_DLY = 1,  FX_PLT = 2,  FX_CHO = 3,  // slot fx
             FX_EQ   = 4,  FX_XC  = 5,  FX_DS  = 6;   // FX_PLT = any reverb
@@ -904,33 +915,22 @@ public:
 
 
 struct FxPre {                         // fx preset - a line of fx.txt
-   WStr  nm;
-   ubyte a, b, rte, n;                 // slot fx, route, # settings
-   ubyte cc [24], v [24];              // settings:  cc# n valu
+   WStr  nm;                           //   or fx_ch.txt
+   ubyte s [3], rte, lvl, mix, n;      // slot fx, route, level, mix, #sets
+   ubyte prm [24], v [24];             // settings:  FP_ param n valu
 };
 
 
-class FxProc {                         // 1 DPM style fx processor
-// 2 slots, a n b, each runnin one of our fx (or none).  route:
-//    0 ser - b gets the send + a's out.  out = a + b  (echoes get reverb)
-//            but if a or b is an "insert" fx (eq, exciter, dist) it's a
-//            chain:  b gets just a's out.  out = b if b's an insert (it
-//            shapes a) else a + b  (like dist then its echoes).
-//    1 par - a n b both get the send.    out = a + b
-// all stereo:  send L,R in, every fx keeps L n R apart
-// out * _lvl gets added into syn's mix.  each FxProc has its own fx so
-// both can run a plate (or whatever) at once
+class FxEng {                          // our engines - 1 of each
+// FxProc n FxChn put em in slots.  Set () hits the engine a param's for
+protected:
    ubyt4  _nFr;
-   ubyte  _a, _b, _rte;                // slot fx, route
-   smp    _lvl;
    Delay   _dly;
    Reverb  _rv;
    Chorus  _cho;
    EQ      _eq;                        // inserts
    Exciter _xc;
    Dist    _ds;
-   smp   *_aL, *_aR, *_bInL, *_bInR,   // bufs:  a's out, b's in, our out
-         *_oL, *_oR;
 
    void Run (ubyte fx, smp *iL, smp *iR, smp *oL, smp *oR)   // run 1 slot
    {  switch (fx) {
@@ -946,13 +946,80 @@ class FxProc {                         // 1 DPM style fx processor
    static bool Ins (ubyte fx)          // insert fx?  (shapes, not adds)
    {  return (fx == FX_EQ) || (fx == FX_XC) || (fx == FX_DS);  }
 
+   void WipeBut (ubyte *s, ubyte ns)   // wipe fx not in s[] so they
+   { bool u [7];                       // start fresh later
+      MemSet (u, 0, sizeof (u));
+      for (ubyte i = 0;  i < ns;  i++)  if (s [i] < 7)  u [s [i]] = true;
+      if (! u [FX_DLY])  _dly.Wipe ();
+      if (! u [FX_PLT])  _rv.Wipe ();
+      if (! u [FX_CHO])  _cho.Wipe ();
+      if (! u [FX_EQ])   _eq.Wipe ();
+      if (! u [FX_XC])   _xc.Wipe ();
+      if (! u [FX_DS])   _ds.Wipe ();
+   }
+
+   void EngInit (ubyt4 frq, ubyt4 nFr)
+   {  _nFr = nFr;
+      _dly.Init (frq);   _rv.Init (frq);   _cho.Init (frq);
+      _eq.Init (frq);    _xc.Init (frq);   _ds.Init (frq);
+   }
+
+   void EngQuit ()  {_dly.Quit ();   _rv.Quit ();   _cho.Quit ();}
+
+public:
+   void Set (ubyte prm, ubyte v)       // a setting (from preset or fxData)
+   {  switch (prm) {
+         case FP_RTYP:  _rv.Type    (v);  break;
+         case FP_RSIZ:  _rv.Size    (v);  break;
+         case FP_TIME:  _rv.Decay   (v);  break;
+         case FP_DAMP:  _rv.Damp    (v);  break;
+         case FP_PRE:   _rv.PreDly  (v);  break;
+         case FP_RLVL:  _rv.Wet     (v);  break;
+         case FP_CRATE: _cho.Rate   (v);  break;
+         case FP_CDEP:  _cho.Depth  (v);  break;
+         case FP_CDLY:  _cho.Dly    (v);  break;
+         case FP_CFB:   _cho.FdBk   (v);  break;
+         case FP_CLVL:  _cho.Wet    (v);  break;
+         case FP_DTIML: _dly.Time   (0, v);  break;
+         case FP_DTIMR: _dly.Time   (1, v);  break;
+         case FP_DFB:   _dly.FdBk   (v);  break;
+         case FP_DLVL:  _dly.Wet    (v);  break;
+         case FP_EQLF:  _eq.LoF     (v);  break;
+         case FP_EQLG:  _eq.LoG     (v);  break;
+         case FP_EQHF:  _eq.HiF     (v);  break;
+         case FP_EQHG:  _eq.HiG     (v);  break;
+         case FP_EQLV:  _eq.Wet     (v);  break;
+         case FP_XFRQ:  _xc.Frq     (v);  break;
+         case FP_XAMT:  _xc.Amt     (v);  break;
+         case FP_XLVL:  _xc.Wet     (v);  break;
+         case FP_DAMT:  _ds.Amt     (v);  break;
+         case FP_DTON:  _ds.ToneV   (v);  break;
+         case FP_DLVL2: _ds.Wet     (v);  break;
+      }
+   }
+};
+
+
+class FxProc: public FxEng {           // 1 DPM style fx processor
+// 2 slots, a n b, each runnin one of our fx (or none).  route:
+//    0 ser - b gets the send + a's out.  out = a + b  (echoes get reverb)
+//            but if a or b is an "insert" fx (eq, exciter, dist) it's a
+//            chain:  b gets just a's out.  out = b if b's an insert (it
+//            shapes a) else a + b  (like dist then its echoes).
+//    1 par - a n b both get the send.    out = a + b
+// all stereo:  send L,R in, every fx keeps L n R apart
+// out * _lvl gets added into syn's mix.  each FxProc has its own fx so
+// both can run a plate (or whatever) at once
+   ubyte  _a, _b, _rte;                // slot fx, route
+   smp    _lvl;
+   smp   *_aL, *_aR, *_bInL, *_bInR,   // bufs:  a's out, b's in, our out
+         *_oL, *_oR;
+
    bool Has (ubyte fx)  {return (_a == fx) || (_b == fx);}
 
 public:
    void Init (ubyt4 frq, ubyt4 nFr)
-   {  _nFr = nFr;
-      _dly.Init (frq);   _rv.Init (frq);   _cho.Init (frq);
-      _eq.Init (frq);    _xc.Init (frq);   _ds.Init (frq);
+   {  EngInit (frq, nFr);
       _aL   = new smp [nFr];   _aR   = new smp [nFr];
       _bInL = new smp [nFr];   _bInR = new smp [nFr];
       _oL   = new smp [nFr];   _oR   = new smp [nFr];
@@ -960,59 +1027,23 @@ public:
    }
 
    void Quit ()
-   {  _dly.Quit ();   _rv.Quit ();   _cho.Quit ();
+   {  EngQuit ();
       delete [] _aL;     delete [] _aR;
       delete [] _bInL;   delete [] _bInR;
       delete [] _oL;     delete [] _oR;
    }
 
    void Pick (ubyte a, ubyte b, ubyte rte)               // slots n route
-   {  _a = a;   _b = b;   _rte = rte;
-      if (! Has (FX_DLY))  _dly.Wipe ();                // wipe unused fx
-      if (! Has (FX_PLT))  _rv.Wipe ();                 // so they start
-      if (! Has (FX_CHO))  _cho.Wipe ();                // fresh later
-      if (! Has (FX_EQ))   _eq.Wipe ();
-      if (! Has (FX_XC))   _xc.Wipe ();
-      if (! Has (FX_DS))   _ds.Wipe ();
+   { ubyte s [2];
+      _a = s [0] = a;   _b = s [1] = b;   _rte = rte;
+      WipeBut (s, 2);
    }
 
-   void Set (ubyte cc, ubyte v)        // a setting (from CC or preset)
-   {  switch (cc) {
-         case FX_RTE1:  _rte = v / 64;                break;  // 0,1
-         case FX_LVL1:
-         case FX_LVL2:  _lvl = v / 127.;              break;
-         case FX_RTYP:  _rv.Type    (v);              break;
-         case FX_RSIZ:  _rv.Size    (v);              break;
-         case FX_TIME:  _rv.Decay   (v);              break;
-         case FX_DAMP:  _rv.Damp    (v);              break;
-         case FX_PRE:   _rv.PreDly  (v);              break;
-         case FX_RLVL:  _rv.Wet     (v);              break;
-         case FX_CRATE: _cho.Rate   (v);              break;
-         case FX_CDEP:  _cho.Depth  (v);              break;
-         case FX_CDLY:  _cho.Dly    (v);              break;
-         case FX_CFB:   _cho.FdBk   (v);              break;
-         case FX_CLVL:  _cho.Wet    (v);              break;
-         case FX_DTIML: _dly.Time   (0, v);           break;
-         case FX_DTIMR: _dly.Time   (1, v);           break;
-         case FX_DFB:   _dly.FdBk   (v);              break;
-         case FX_DLVL:  _dly.Wet    (v);              break;
-         case FX_EQLF:  _eq.LoF (v);  break;
-         case FX_EQLG:  _eq.LoG (v);  break;
-         case FX_EQHF:  _eq.HiF (v);  break;
-         case FX_EQHG:  _eq.HiG (v);  break;
-         case FX_EQLV:  _eq.Wet (v);  break;
-         case FX_XFRQ:  _xc.Frq (v);  break;
-         case FX_XAMT:  _xc.Amt (v);  break;
-         case FX_XLVL:  _xc.Wet (v);  break;
-         case FX_DAMT:  _ds.Amt (v);  break;
-         case FX_DTON:  _ds.ToneV (v);  break;
-         case FX_DLVL2: _ds.Wet (v);  break;
-      }
-   }
+   void Lvl (ubyte v)  {_lvl = v / 127.;}                // fx1Lvl,fx2Lvl
 
-   void Load (FxPre *p)                // use a preset
-   {  Pick (p->a, p->b, p->rte);
-      for (ubyte i = 0;  i < p->n;  i++)  Set (p->cc [i], p->v [i]);
+   void Load (FxPre *p)                // use a preset (route, level too)
+   {  Pick (p->s [0], p->s [1], p->rte);   Lvl (p->lvl);
+      for (ubyte i = 0;  i < p->n;  i++)  Set (p->prm [i], p->v [i]);
    }
 
    void Mix (smp *iL, smp *iR, smp *mL, smp *mR)
@@ -1041,5 +1072,94 @@ public:
       }
       for (i = 0;  i < _nFr;  i++)  {mL [i] += _lvl * _oL [i];
                                      mR [i] += _lvl * _oR [i];}
+   }
+};
+
+
+class FxChn: public FxEng {            // a channel's insert chain
+// up to 3 slots, always series:  each slot gets the one before's out.
+//    insert fx (eq, exciter, dist):  slot out = fx out
+//    others (delay, chorus, reverb):  slot out = slot in + fx out
+//                                     (so dist > delay keeps the amp)
+// final = in * (1 - mix) + chain out * mix      (mix from fxChMix)
+// Syn's voices on our channel mix into _bL,_bR (after pan) n Syn::Render
+// runs us on it in place, then does the channel's dry n sends.
+// idle skip:  no voices fed us n our out stayed under -100 dB fer 100 ms
+// => we stop runnin (n our buf stays 0) till a voice feeds us again
+   ubyte  _s [3];                      // slot fx
+   bool   _fed, _idle;                 // voice mixed in this buf?  skippin?
+   ubyt4  _quiet, _qtFr;               // quiet frames in a row, max b4 idle
+   smp   *_dL, *_dR,                   // bufs:  dry copy, 2 work bufs
+         *_wL [2], *_wR [2];
+
+public:
+   smp   *_bL, *_bR;                   // channel buf (voices add in here)
+
+   void Init (ubyt4 frq, ubyt4 nFr)
+   {  EngInit (frq, nFr);
+      _qtFr = frq / 10;                // 100 ms
+      _bL = new smp [nFr];   _bR = new smp [nFr];
+      _dL = new smp [nFr];   _dR = new smp [nFr];
+      for (ubyte w = 0;  w < 2;  w++)
+         {_wL [w] = new smp [nFr];   _wR [w] = new smp [nFr];}
+      MemSet (_bL, 0, nFr * sizeof (smp));
+      MemSet (_bR, 0, nFr * sizeof (smp));
+      Pick (FX_NONE, FX_NONE, FX_NONE);
+   }
+
+   void Quit ()
+   {  EngQuit ();
+      delete [] _bL;   delete [] _bR;   delete [] _dL;   delete [] _dR;
+      for (ubyte w = 0;  w < 2;  w++)  {delete [] _wL [w];
+                                        delete [] _wR [w];}
+   }
+
+   void Pick (ubyte a, ubyte b, ubyte c)                 // slots
+   {  _s [0] = a;   _s [1] = b;   _s [2] = c;
+      WipeBut (_s, 3);
+      _fed = false;   _idle = true;   _quiet = 0;
+   }
+
+   void Feed ()  {_fed = true;   _idle = false;}         // voice mixed in
+
+   void Load (FxPre *p)                // use a chain preset (mix is Syn's)
+   {  Pick (p->s [0], p->s [1], p->s [2]);
+      for (ubyte i = 0;  i < p->n;  i++)  Set (p->prm [i], p->v [i]);
+   }
+
+   bool Mix (ubyte mix)                // run on _bL,_bR in place
+   // false if idle (skipped - _bL,_bR still all 0)
+   { ubyt4 i, sz = _nFr * sizeof (smp);
+     ubyte k, w = 0;
+     smp   m = mix / 127., *iL = _dL, *iR = _dR, *oL, *oR, pk = 0.;
+     bool  fed = _fed;
+      _fed = false;
+      if (_idle)  return false;
+      MemCp (_dL, _bL, sz);   MemCp (_dR, _bR, sz);
+      for (k = 0;  k < 3;  k++)  if (_s [k] != FX_NONE) {
+         oL = _wL [w];   oR = _wR [w];   w ^= 1;
+         MemSet (oL, 0, sz);   MemSet (oR, 0, sz);
+         Run (_s [k], iL, iR, oL, oR);
+         if (! Ins (_s [k]))
+            for (i = 0;  i < _nFr;  i++)  {oL [i] += iL [i];
+                                           oR [i] += iR [i];}
+         iL = oL;   iR = oR;           // next slot gets our out
+      }
+      for (i = 0;  i < _nFr;  i++) {
+         _bL [i] = (1. - m) * _dL [i] + m * iL [i];
+         _bR [i] = (1. - m) * _dR [i] + m * iR [i];
+      }
+      if (fed)  _quiet = 0;            // tail done?  go idle
+      else {
+         for (i = 0;  i < _nFr;  i++) {
+            if (fabs (_bL [i]) > pk)  pk = fabs (_bL [i]);
+            if (fabs (_bR [i]) > pk)  pk = fabs (_bR [i]);
+         }
+         if (pk < 1e-5) {
+            if ((_quiet += _nFr) >= _qtFr)  _idle = true;
+         }
+         else  _quiet = 0;
+      }
+      return true;
    }
 };

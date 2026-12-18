@@ -6,6 +6,7 @@
 typedef unsigned char ubyte; typedef unsigned int ubyt4; typedef double real;
 typedef float smp; typedef char WStr [32];
 #define MemSet memset
+#define MemCp  memcpy
 #include "../synfx.h"
 const ubyt4 FRQ = 48000, NFR = 64;
 smp z [NFR], x [NFR], L [NFR], R [NFR];
@@ -39,7 +40,7 @@ int main () {
   int bad = 0;
   for (auto &e : t) {
     double lL, lR, rL, rR;  bool ok1, ok2;
-    f.Pick (e.fx, FX_NONE, 0);  f.Set (FX_RTYP, e.rt);
+    f.Pick (e.fx, FX_NONE, 0);  f.Set (FP_RTYP, e.rt);
     f.Pick (FX_NONE, FX_NONE, 0);  f.Pick (e.fx, FX_NONE, 0);   // wipe
     go (f, false, e.ins, e.ms, &lL, &lR, &ok1);
     f.Pick (FX_NONE, FX_NONE, 0);  f.Pick (e.fx, FX_NONE, 0);
@@ -56,7 +57,7 @@ int main () {
   }
   // series chains keep sides apart too
   { double lL, lR, rL, rR;  bool ok1, ok2;
-    f.Pick (FX_DS, FX_DLY, 0);  f.Set (FX_DTIML, 10);  f.Set (FX_DTIMR, 10);
+    f.Pick (FX_DS, FX_DLY, 0);  f.Set (FP_DTIML, 10);  f.Set (FP_DTIMR, 10);
     go (f, false, true, 500, &lL, &lR, &ok1);
     f.Pick (FX_NONE, FX_NONE, 0);  f.Pick (FX_DS, FX_DLY, 0);
     go (f, true, true, 500, &rL, &rR, &ok2);
@@ -66,7 +67,7 @@ int main () {
             lR, lL, rL, rR, pass ? "ok" : "FAIL"); }
   // Wipe clears both sides:  ring a hall, re-pick, silence must be silent
   { double eL, eR;  bool ok;
-    f.Pick (FX_PLT, FX_NONE, 0);  f.Set (FX_RTYP, 2);  f.Set (FX_TIME, 127);
+    f.Pick (FX_PLT, FX_NONE, 0);  f.Set (FP_RTYP, 2);  f.Set (FP_TIME, 127);
     go (f, false, false, 300, &eL, &eR, &ok);
     go (f, true,  false, 300, &eL, &eR, &ok);
     f.Pick (FX_NONE, FX_NONE, 0);  f.Pick (FX_PLT, FX_NONE, 0);
@@ -82,7 +83,7 @@ int main () {
   { double eL, eR;  bool ok, okAll = true;  double last = 0;
     for (ubyte rt = 0; rt < 6; rt++) {
       f.Pick (FX_NONE, FX_NONE, 0);  f.Pick (FX_PLT, FX_CHO, 1);
-      f.Set (FX_RTYP, rt);  f.Set (FX_TIME, 90);
+      f.Set (FP_RTYP, rt);  f.Set (FP_TIME, 90);
       go (f, false, false, 1, &eL, &eR, &ok);   okAll &= ok;
       go (f, true,  false, 1, &eL, &eR, &ok);   okAll &= ok;
       for (ubyt4 b = 0; b < FRQ*60/NFR; b++) {

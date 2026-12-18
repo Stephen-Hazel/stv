@@ -5,6 +5,7 @@ typedef char WStr [32];
 typedef unsigned char ubyte; typedef unsigned int ubyt4; typedef double real;
 typedef float smp;
 #define MemSet memset
+#define MemCp  memcpy
 #include "../synfx.h"
 const ubyt4 FRQ = 48000, NFR = 64;
 struct Old {                             // old LPF math, copied (Hz, not cents)

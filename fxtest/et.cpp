@@ -7,6 +7,7 @@
 typedef unsigned char ubyte; typedef unsigned int ubyt4; typedef double real;
 typedef float smp; typedef char WStr [32];
 #define MemSet memset
+#define MemCp  memcpy
 #include "../synfx.h"
 const ubyt4 FRQ = 48000, NFR = 64;
 smp in [NFR], L [NFR], R [NFR];
@@ -134,7 +135,7 @@ int main () {
     // dist>delay keeps the dist:  first 100 ms (b4 any echo) same as dist
     { static FxProc h, k;  h.Init (FRQ, NFR);  k.Init (FRQ, NFR);
       h.Pick (FX_DS, FX_DLY, 0);  k.Pick (FX_DS, FX_NONE, 0);
-      h.Set (FX_DTIML, 20); h.Set (FX_DTIMR, 20);   // 300 ms echo
+      h.Set (FP_DTIML, 20); h.Set (FP_DTIMR, 20);   // 300 ms echo
       double dd = 0, ee = 0;  ubyt4 n = 0;
       for (ubyt4 b = 0; b < FRQ/10/NFR; b++) {
         smp L2 [NFR], R2 [NFR];
@@ -151,13 +152,109 @@ int main () {
     for (int k = 0; k < 8; k++) {
       ubyte t = (k < 6) ? fx [k] : FX_PLT;
       g.Pick (t, FX_NONE, 0);
-      if (k == 6) g.Set (FX_RTYP, 2); if (k == 7) g.Set (FX_RTYP, 3);
+      if (k == 6) g.Set (FP_RTYP, 2); if (k == 7) g.Set (FP_RTYP, 3);
       clock_t c0 = clock ();
       for (ubyt4 b = 0; b < FRQ*10/NFR; b++) {
         for (ubyt4 i = 0; i < NFR; i++) in [i] = (b & 1) ? .1 : -.1;
         memset (L,0,sizeof L); memset (R,0,sizeof R); g.Mix (in, in, L, R); }
       double s = (double)(clock () - c0) / CLOCKS_PER_SEC;
       printf ("speed %-8s %6.0fx realtime\n", k == 6 ? "hall" : k == 7 ? "gate" : nm[k], 10 / s);
-      if (k == 7) g.Set (FX_RTYP, 0); }
+      if (k == 7) g.Set (FP_RTYP, 0); }
   }
+
+  // ---- FxChn insert chains (in place on the channel buf)
+  { static FxChn a, b, c;  a.Init (FRQ, NFR);  b.Init (FRQ, NFR);
+    c.Init (FRQ, NFR);
+    double dE = 0, dM = 0, d0 = 0, dP = 0, e = 0;  ubyt4 n = 0;
+    smp t [NFR];
+    // empty chain:  passes thru
+    for (ubyt4 i = 0; i < NFR; i++) a._bL [i] = a._bR [i] = .3*sin (i*.1);
+    memcpy (t, a._bL, sizeof t);  a.Feed ();  a.Mix (127);
+    for (ubyt4 i = 0; i < NFR; i++) dP += fabs (a._bL [i] - t [i]);
+    // dist>delay vs dist alone (b4 the echo), mix 0 = dry, mix 64 = half
+    a.Pick (FX_DS, FX_DLY, FX_NONE);  a.Set (FP_DTIML, 20);
+    a.Set (FP_DTIMR, 20);             // 300 ms echo
+    b.Pick (FX_DS, FX_NONE, FX_NONE);
+    c.Pick (FX_DS, FX_NONE, FX_NONE);
+    for (ubyt4 k = 0; k < FRQ/10/NFR; k++) {
+      for (ubyt4 i = 0; i < NFR; i++, n++)
+        t [i] = a._bL [i] = a._bR [i] = b._bL [i] = b._bR [i] =
+                c._bL [i] = c._bR [i] = .3*sin (2*M_PI*220.*n/FRQ);
+      a.Feed ();  b.Feed ();  c.Feed ();
+      a.Mix (127);  b.Mix (127);  c.Mix (64);
+      for (ubyt4 i = 0; i < NFR; i++) {
+        dE += fabs (a._bL [i] - b._bL [i]);  e += fabs (b._bL [i]);
+        dM += fabs (c._bL [i] - ((1-64/127.)*t [i] + 64/127.*b._bL [i]));
+      } }
+    c.Pick (FX_DS, FX_NONE, FX_NONE);
+    for (ubyt4 i = 0; i < NFR; i++) t [i] = c._bL [i] = c._bR [i] = .2;
+    c.Feed ();  c.Mix (0);
+    for (ubyt4 i = 0; i < NFR; i++) d0 += fabs (c._bL [i] - t [i]);
+    printf ("FxChn empty passthru diff %.3g (0)\n", dP);
+    printf ("FxChn Dist>Dly first 100ms vs Dist: diff %.3g of %.3g\n",
+            dE, e);
+    printf ("FxChn mix 64 vs half dry + half dist: diff %.3g (tiny)\n",
+            dM);
+    printf ("FxChn mix 0 vs dry: diff %.3g (0)\n", d0);
+    // speed:  3 slot chain
+    a.Pick (FX_DS, FX_CHO, FX_EQ);
+    clock_t c0 = clock ();
+    for (ubyt4 k = 0; k < FRQ*10/NFR; k++) {
+      for (ubyt4 i = 0; i < NFR; i++) a._bL [i] = a._bR [i] = (k&1) ? .1 : -.1;
+      a.Feed ();  a.Mix (127); }
+    double sec = (double)(clock () - c0) / CLOCKS_PER_SEC;
+    printf ("speed chain Dist>Cho>EQ %6.0fx realtime\n", 10 / sec);
+    a.Quit ();  b.Quit ();  c.Quit (); }
+
+  // ---- FxChn idle skip:  feed 0.5 s of 220 Hz, then nothing.  a skips,
+  //      b never does (fed every buf w 0s).  same out till a idles?
+  { static FxChn a, b;  a.Init (FRQ, NFR);  b.Init (FRQ, NFR);
+    struct {const char *nm; ubyte s1, s2, rt;} t [] = {
+      {"Lead (dist>delay)", FX_DS, FX_DLY, 0}, {"hall", FX_PLT, FX_NONE, 2},
+      {"gate1", FX_PLT, FX_NONE, 3}, {"eq", FX_EQ, FX_NONE, 0}};
+    for (auto &e : t) {
+      a.Pick (FX_NONE, FX_NONE, FX_NONE);  b.Pick (FX_NONE, FX_NONE, FX_NONE);
+      a.Pick (e.s1, e.s2, FX_NONE);  b.Pick (e.s1, e.s2, FX_NONE);
+      if (e.s1 == FX_PLT) {a.Set (FP_RTYP, e.rt);  b.Set (FP_RTYP, e.rt);}
+      if (e.s2 == FX_DLY) {a.Set (FP_DTIML, 24);  a.Set (FP_DTIMR, 25);
+                           a.Set (FP_DFB, 35);    b.Set (FP_DTIML, 24);
+                           b.Set (FP_DTIMR, 25);  b.Set (FP_DFB, 35);}
+      double diff = 0, lost = 0;  ubyt4 n = 0, idleAt = 0;
+      for (ubyt4 k = 0; k < FRQ*20/NFR; k++) {     // 20 s
+        bool feed = n < FRQ/2;
+        for (ubyt4 i = 0; i < NFR; i++, n++)
+          a._bL [i] = a._bR [i] = b._bL [i] = b._bR [i] =
+            feed ? .3*sin (2*M_PI*220.*n/FRQ) : 0;
+        if (feed) a.Feed ();
+        b.Feed ();
+        bool ran = a.Mix (127);  b.Mix (127);
+        if ((! ran) && (! idleAt)) idleAt = n - NFR;
+        for (ubyt4 i = 0; i < NFR; i++) {
+          if (ran) diff += fabs (a._bL [i] - b._bL [i]);
+          else     lost = fmax (lost, fabs (b._bL [i])); } }
+      printf ("idle %-18s idles at %5.0f ms  ran diff %.3g  "
+              "max out missed after %.2g (< 1e-5)  %s\n",
+              e.nm, idleAt * 1000. / FRQ, diff, lost,
+              (idleAt && diff == 0 && lost < 1e-5) ? "ok" : "FAIL"); }
+    // fed again after idle:  1st buf same as a fresh never-idle chain
+    a.Pick (FX_NONE, FX_NONE, FX_NONE);  b.Pick (FX_NONE, FX_NONE, FX_NONE);
+    a.Pick (FX_DS, FX_NONE, FX_NONE);    b.Pick (FX_DS, FX_NONE, FX_NONE);
+    for (ubyt4 k = 0; k < FRQ/NFR; k++) {          // a idles (1 s of 0s)
+      memset (a._bL, 0, NFR*sizeof (smp));  memset (a._bR, 0, NFR*sizeof (smp));
+      a.Mix (127); }
+    double d1 = 0;
+    for (ubyt4 i = 0; i < NFR; i++)
+      a._bL [i] = a._bR [i] = b._bL [i] = b._bR [i] = .3*sin (i*.1);
+    a.Feed ();  b.Feed ();
+    bool r1 = a.Mix (127);  b.Mix (127);
+    for (ubyt4 i = 0; i < NFR; i++) d1 += fabs (a._bL [i] - b._bL [i]);
+    printf ("idle refed:  ran=%d 1st buf diff vs fresh %.3g  %s\n", r1, d1,
+            (r1 && d1 < 1e-6) ? "ok" : "FAIL");
+    // speed:  idle chain
+    a.Pick (FX_DS, FX_CHO, FX_EQ);
+    clock_t c0 = clock ();
+    for (ubyt4 k = 0; k < FRQ*100/NFR; k++)  a.Mix (127);
+    double sec = (double)(clock () - c0) / CLOCKS_PER_SEC + 1e-9;
+    printf ("speed idle chain %.0fx realtime\n", 100 / sec);
+    a.Quit ();  b.Quit (); }
 }

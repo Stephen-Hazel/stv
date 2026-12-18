@@ -6,6 +6,7 @@ typedef char WStr [32];
 typedef unsigned char ubyte; typedef unsigned int ubyt4; typedef double real;
 typedef float smp;
 #define MemSet memset
+#define MemCp  memcpy
 #include "../synfx.h"
 int main () {
   const ubyt4 frq = 48000, nFr = 64, secs = 30;

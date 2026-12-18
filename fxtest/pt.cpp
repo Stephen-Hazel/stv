@@ -6,6 +6,7 @@ typedef char WStr [32];
 typedef unsigned char ubyte; typedef unsigned int ubyt4; typedef double real;
 typedef float smp;
 #define MemSet memset
+#define MemCp  memcpy
 #include "../synfx.h"
 
 double Tone (double hz)                // tail rms after 1 s of a sine

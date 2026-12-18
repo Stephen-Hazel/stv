@@ -115,6 +115,7 @@ void Channel::Init ()                  // channels are easy as pie at least
    pBnd = MID14;   pBnR = 2;   fCut = 127;   vol = 100;   pan = glFrom = 64;
    nTm = 0;   *env = '\0';   MemSet (x, 0, sizeof (x));
    fx1 = fx2 = 0;   dry = 127;
+   fxCh = fxDest = fxParm = 0;   fxChMix = 127;   fxc = nullptr;
 }
 
 void Channel::Dump ()
@@ -723,6 +724,7 @@ void Voice::Mix ()                     // da GUTS :)
   smp   s, *mL = Sy._mixL,  *mR = Sy._mixR,
            *f1L = Sy._fx1L, *f1R = Sy._fx1R, *f2L = Sy._fx2L, *f2R = Sy._fx2R,
            s1L, s1R, s2L, s2R, dL, dR;
+  ubyte x1 = _c->fx1, x2 = _c->fx2;
   char *re;
    if (! _on)                         return;
    if (_snd == nullptr)    {End ();   return;}
@@ -733,6 +735,11 @@ void Voice::Mix ()                     // da GUTS :)
    s2L = _panL * _c->fx2 / 127. * M_SQRT2;
    s2R = _panR * _c->fx2 / 127. * M_SQRT2;
    dL = _panL * _c->dry / 127.;   dR = _panR * _c->dry / 127.;  // dry lvl
+   if (_c->fxc) {                      // insert chain?  just pan into its
+      mL = _c->fxc->_bL;   mR = _c->fxc->_bR;   // buf.  Render does the
+      dL = _panL;   dR = _panR;   x1 = x2 = 0;  // chain, dry n sends
+      _c->fxc->Feed ();
+   }
 
    _nPer++;                            // track how many bufs we did
    len = Osc ();                       // stretch/shrink sample into _intp
@@ -741,8 +748,8 @@ void Voice::Mix ()                     // da GUTS :)
       s *= _amp;                       // amp it
       mL [i] += (s * dL);              // pan it (n dry level)
       mR [i] += (s * dR);
-      if (_c->fx1)  {f1L [i] += (s * s1L);   f1R [i] += (s * s1R);}  // sends
-      if (_c->fx2)  {f2L [i] += (s * s2L);   f2R [i] += (s * s2R);}
+      if (x1)  {f1L [i] += (s * s1L);   f1R [i] += (s * s1R);}  // sends
+      if (x2)  {f2L [i] += (s * s2L);   f2R [i] += (s * s2R);}
    }
    re = _eo.Mix (_on);                 // run our array of envs to output
    while (*re)  Re (*re++);
@@ -938,6 +945,7 @@ TRX(" AllVc ch=`d `s", ch+1,
 // reset all CCs is kinda different
    if (todo == 'i') {                  // (keep the chan's sound tho)
      ubyte sn = _chn [ch].snd;
+      FxChSet (ch, 0);                 // give back its insert chain
       _chn [ch].Init ();   _chn [ch].snd = sn;   _maxLvl = 1.0;   return;
    }
 // else we're dealing with just on vcs
@@ -1016,18 +1024,35 @@ DBG("Syn::Put PROGCH past bank or on drums");
       case MC_CC|FX_SEND1: chn->fx1 = v;               break;
       case MC_CC|FX_SEND2: chn->fx2 = v;               break;
       case MC_CC|FX_DRY:   chn->dry = v;               break;
-      case MC_CC|FX_PRE1:  if (v < _fxPre.Ln)  _fx [0].Load (& _fxPre [v]);
-                                                       break;  // global fx
-      case MC_CC|FX_PRE2:  if (v < _fxPre.Ln)  _fx [1].Load (& _fxPre [v]);
-                                                       break;
-      case MC_CC|FX_RTE1:
-      case MC_CC|FX_LVL1:  _fx [0].Set (c & 0x7F, v);  break;
-      case MC_CC|FX_LVL2:  _fx [1].Set (c & 0x7F, v);  break;
+      case MC_CC|FX_SET1:                              // global fx
+      case MC_CC|FX_SET2:
+        { FxProc *f = & _fx [(c == (MC_CC|FX_SET1)) ? 0 : 1];
+         if      (v == 0)          f->Pick (FX_NONE, FX_NONE, 0);
+         else if (v <= _fxPre.Ln)  f->Load (& _fxPre [v-1]);
+         else
+DBG("Syn::Put fx1/fx2 `d past fx.txt's `d", v, _fxPre.Ln);
+         break;
+        }
+      case MC_CC|FX_LVL1:  _fx [0].Lvl (v);            break;
+      case MC_CC|FX_LVL2:  _fx [1].Lvl (v);            break;
+      case MC_CC|FX_CH:    FxChSet (ch, v);            break;
+      case MC_CC|FX_CHMIX: chn->fxChMix = v;           break;
+      case MC_CC|FX_DEST:  chn->fxDest  = v;           break;
+      case MC_CC|FX_PARM:  chn->fxParm  = v;           break;
+      case MC_CC|FX_DATA:
+         if (chn->fxParm >= FP_N)
+{DBG("Syn::Put fxParm `d past `d", chn->fxParm, FP_N);   break;}
+         if      (chn->fxDest == 1)  _fx [0].Set (chn->fxParm, v);
+         else if (chn->fxDest == 2)  _fx [1].Set (chn->fxParm, v);
+         else if (chn->fxDest == 0) {
+            if (chn->fxc)  chn->fxc->Set (chn->fxParm, v);
+         }
+         else
+DBG("Syn::Put fxDest `d not 0-2", chn->fxDest);
+         break;
       default:                         // env level,dur mods
          if ((c >= (MC_CC|28)) && (c <= (MC_CC|39)))
                           chn->x [c - (MC_CC|28)] = v;
-         else if (((c & 0xFF80) == MC_CC) && FxSet (c & 0x7F))
-            {_fx [0].Set (c & 0x7F, v);   _fx [1].Set (c & 0x7F, v);}
    }
    if (re)  AllVc (ch, re);
    _lok.Toss ();
@@ -1069,8 +1094,26 @@ TStr s; DBG("Syn maxLevel=`s", R2Str (_maxLvl,s));
 
 void Syn::Render ()
 // voices already mixed into _mixL,R and fx sends _fx1L,R _fx2L,R
-// now run fx n add their output into _mixL,R
-{  _fx [0].Mix (_fx1L, _fx1R, _mixL, _mixR);
+// (or a chain's buf).  run insert chains n do their channel's dry n
+// sends.  then run fx n add their output into _mixL,R
+{ ubyte    p;
+  ubyt4    i, sz = _nFr * sizeof (smp);
+  smp      d, s1, s2, *bL, *bR;
+  Channel *c;
+   for (p = 0;  p < BITS (_fxc);  p++)  if (_fxcCh [p] != 0xFF) {
+      c = & _chn [_fxcCh [p]];
+      if (! _fxc [p].Mix (c->fxChMix))  continue;      // idle - skip
+      bL = _fxc [p]._bL;   bR = _fxc [p]._bR;
+      d  = c->dry / 127.;              // * sqrt 2 like Voice::Mix's sends
+      s1 = c->fx1 / 127. * M_SQRT2;   s2 = c->fx2 / 127. * M_SQRT2;
+      for (i = 0;  i < _nFr;  i++) {
+         _mixL [i] += (bL [i] * d);   _mixR [i] += (bR [i] * d);
+         if (s1)  {_fx1L [i] += (bL [i] * s1);   _fx1R [i] += (bR [i] * s1);}
+         if (s2)  {_fx2L [i] += (bL [i] * s2);   _fx2R [i] += (bR [i] * s2);}
+      }
+      MemSet (bL, 0, sz);   MemSet (bR, 0, sz);     // fresh fer next buf
+   }
+   _fx [0].Mix (_fx1L, _fx1R, _mixL, _mixR);
    _fx [1].Mix (_fx2L, _fx2R, _mixL, _mixR);
 }
 
@@ -1187,12 +1230,16 @@ TRX("LoadEnv ne=`d ns=`d", _env.Ln, _stg.Ln);
 }
 
 
-void Syn::LoadFx ()
-// load _fxPre from .../device/syn/fx.txt  (our fx preset bank)
-// each line:  name  slotA  slotB  route  setting=valu ...
-// a preset's # is its line # (skippin comments) - CC102/103 picks it
+void Syn::LoadFxF (const char *fnm, Arr<FxPre,64> *pr, bool ch)
+// load a preset bank:  .../device/syn/fx.txt  (ch false) each line:
+//    name  slotA  slotB  route  setting=valu ...
+// or fx_ch.txt  (ch true - insert chains) each line:
+//    name  slot1  slot2  slot3  setting=valu ...
+// fx1,fx2 (or fxCh) CC picks a line - 1 is the 1st (skippin comments)
+// fxLvl= (fx.txt) n fxChMix= (fx_ch.txt) default to 127
 { TStr   fn, s;
   ubyt4  i, j, k;
+  ubyte  ns = ch ? 3 : 2, x;
   sbyt4  v;
   char  *eq;
   FxPre *p;
@@ -1204,57 +1251,101 @@ void Syn::LoadFx ()
      {"gate1", 3}, {"gate2", 4}, {"gate3", 5}         //    + rvType
   };
   sbyt4  rvT;
-  struct {const char *nm;   ubyte cc;} st [] = {           // = ccout.txt
-     {"fx1Rte", FX_RTE1 }, {"fx1Lvl", FX_LVL1 }, {"fx2Lvl", FX_LVL2 },
-     {"rvTime", FX_TIME }, {"rvDamp", FX_DAMP }, {"rvLvl",  FX_RLVL },
-     {"rvPre",  FX_PRE  }, {"chRate", FX_CRATE}, {"chDep",  FX_CDEP },
-     {"chDly",  FX_CDLY }, {"chFb",   FX_CFB  }, {"chLvl",  FX_CLVL },
-     {"dlTimL", FX_DTIML}, {"dlTimR", FX_DTIMR}, {"dlFb",   FX_DFB  },
-     {"dlLvl",  FX_DLVL }, {"rvType", FX_RTYP }, {"rvSize", FX_RSIZ },
-     {"eqLoF",  FX_EQLF }, {"eqLoG",  FX_EQLG }, {"eqHiF",  FX_EQHF },
-     {"eqHiG",  FX_EQHG }, {"eqLvl",  FX_EQLV }, {"xcFrq",  FX_XFRQ },
-     {"xcAmt",  FX_XAMT }, {"xcLvl",  FX_XLVL }, {"dsAmt",  FX_DAMT },
-     {"dsTone", FX_DTON }, {"dsLvl",  FX_DLVL2}
+  struct {const char *nm;   ubyte prm;} st [] = {     // = docs/fx.txt
+     {"rvType", FP_RTYP }, {"rvSize", FP_RSIZ }, {"rvTime", FP_TIME },
+     {"rvDamp", FP_DAMP }, {"rvPre",  FP_PRE  }, {"rvLvl",  FP_RLVL },
+     {"chRate", FP_CRATE}, {"chDep",  FP_CDEP }, {"chDly",  FP_CDLY },
+     {"chFb",   FP_CFB  }, {"chLvl",  FP_CLVL }, {"dlTimL", FP_DTIML},
+     {"dlTimR", FP_DTIMR}, {"dlFb",   FP_DFB  }, {"dlLvl",  FP_DLVL },
+     {"eqLoF",  FP_EQLF }, {"eqLoG",  FP_EQLG }, {"eqHiF",  FP_EQHF },
+     {"eqHiG",  FP_EQHG }, {"eqLvl",  FP_EQLV }, {"xcFrq",  FP_XFRQ },
+     {"xcAmt",  FP_XAMT }, {"xcLvl",  FP_XLVL }, {"dsAmt",  FP_DAMT },
+     {"dsTone", FP_DTON }, {"dsLvl",  FP_DLVL2}
   };
   StrArr t ("fx", 64, 64*sizeof(TStr));
-   App.Path (fn, 'd');   StrAp (fn, "/device/syn/fx.txt");   t.Load (fn);
-   _fxPre.Ln = 0;
+   App.Path (fn, 'd');   StrAp (fn, CC("/device/syn/"));   StrAp (fn, fnm);
+   t.Load (fn);
+   pr->Ln = 0;
    for (i = 0;  i < t.num;  i++) {
       StrCp (s, t.str [i]);   if ((*s == '#') || (*s <= ' '))  continue;
-      if (_fxPre.Full ())
-{DBG("Syn::LoadFx fx.txt - _fxPre is full");   break;}
-     ColSep ss (s, 4 + BITS (p->cc));
-      p = & _fxPre [_fxPre.Ins ()];
+      if (pr->Full ())
+{DBG("Syn::LoadFxF `s - full", fnm);   break;}
+     ColSep ss (s, 4 + BITS (p->prm));
+      p = & (*pr) [pr->Ins ()];
       if (StrLn (ss.Col [0]) >= sizeof (WStr))  ss.Col [0][sizeof (WStr)-1] = 0;
       StrCp (p->nm, ss.Col [0]);
-      p->a = p->b = FX_NONE;   p->rte = p->n = 0;   rvT = -1;
-      for (j = 0;  j < BITS (fx);  j++) {
-         if (! StrCm (ss.Col [1], fx [j]))  p->a = (ubyte)j;
-         if (! StrCm (ss.Col [2], fx [j]))  p->b = (ubyte)j;
-      }
-      for (j = 0;  j < BITS (rv);  j++) {     // a reverb type name?
-         if (! StrCm (ss.Col [1], rv [j].nm))
-            {p->a = FX_PLT;   rvT = rv [j].rt;}
-         if (! StrCm (ss.Col [2], rv [j].nm))
-            {p->b = FX_PLT;   rvT = rv [j].rt;}
+      p->s [0] = p->s [1] = p->s [2] = FX_NONE;
+      p->rte = p->n = 0;   p->lvl = p->mix = 127;   rvT = -1;
+      for (x = 0;  x < ns;  x++) {     // slots
+         for (j = 0;  j < BITS (fx);  j++)
+            if (! StrCm (ss.Col [1+x], CC(fx [j])))  p->s [x] = (ubyte)j;
+         for (j = 0;  j < BITS (rv);  j++)        // a reverb type name?
+            if (! StrCm (ss.Col [1+x], CC(rv [j].nm)))
+               {p->s [x] = FX_PLT;   rvT = rv [j].rt;}
+         for (j = 0;  j < x;  j++)     // 1 of each engine only
+            if ((p->s [x] != FX_NONE) && (p->s [x] == p->s [j])) {
+DBG("Syn::LoadFxF `s `s: 2nd `s dropped", fnm, p->nm, ss.Col [1+x]);
+               p->s [x] = FX_NONE;
+            }
       }
       if (rvT >= 0)                    // it sets rvType first thing
-         {p->cc [0] = FX_RTYP;   p->v [0] = (ubyte)rvT;   p->n = 1;}
-      for (j = 0;  j < BITS (rt);  j++)
-         if (! StrCm (ss.Col [3], rt [j]))  p->rte = (ubyte)j;
-      for (j = 4;  (p->n < BITS (p->cc)) && ss.Col [j][0];  j++) {
+         {p->prm [0] = FP_RTYP;   p->v [0] = (ubyte)rvT;   p->n = 1;}
+      if (! ch)
+         for (j = 0;  j < BITS (rt);  j++)
+            if (! StrCm (ss.Col [3], CC(rt [j])))  p->rte = (ubyte)j;
+      for (j = 4;  (p->n < BITS (p->prm)) && ss.Col [j][0];  j++) {
          if (! (eq = StrCh (ss.Col [j], '=')))
-{DBG("Syn::LoadFx `s: no = in `s", p->nm, ss.Col [j]);   continue;}
+{DBG("Syn::LoadFxF `s: no = in `s", p->nm, ss.Col [j]);   continue;}
          *eq++ = '\0';
-         for (k = 0;  k < BITS (st);  k++)  if (! StrCm (ss.Col [j], st [k].nm))
-                                                break;
-         if (k >= BITS (st))
-{DBG("Syn::LoadFx `s: bad setting `s", p->nm, ss.Col [j]);   continue;}
          v = Str2Int (eq);   if (v < 0)  v = 0;   if (v > 127)  v = 127;
-         p->cc [p->n] = st [k].cc;   p->v [p->n++] = (ubyte)v;
+         if ((! ch) && (! StrCm (ss.Col [j], CC("fxLvl"))))
+            {p->lvl = (ubyte)v;   continue;}
+         if (   ch  && (! StrCm (ss.Col [j], CC("fxChMix"))))
+            {p->mix = (ubyte)v;   continue;}
+         for (k = 0;  k < BITS (st);  k++)
+            if (! StrCm (ss.Col [j], CC(st [k].nm)))  break;
+         if (k >= BITS (st))
+{DBG("Syn::LoadFxF `s: bad setting `s", p->nm, ss.Col [j]);   continue;}
+         p->prm [p->n] = st [k].prm;   p->v [p->n++] = (ubyte)v;
       }
    }
-TRX("LoadFx np=`d", _fxPre.Ln);
+TRX("LoadFxF `s np=`d", fnm, pr->Ln);
+}
+
+
+void Syn::LoadFx ()                    // our fx n insert chain presets
+{  LoadFxF ("fx.txt", & _fxPre, false);   LoadFxF ("fx_ch.txt", & _fxChn, true);
+}
+
+
+void Syn::FxChSet (ubyte ch, ubyte v)
+// fxCh CC:  give channel an insert chain from our pool, load fx_ch.txt
+// line v (1 = 1st) into it n set its mix.  0 gives the chain back
+{ ubyte    p;
+  Channel *c = & _chn [ch];
+   if (v > _fxChn.Ln)
+{DBG("Syn::FxChSet ch=`d fxCh `d past fx_ch.txt's `d", ch+1, v, _fxChn.Ln);
+    return;}
+   for (p = 0;  p < BITS (_fxc);  p++)  if (_fxcCh [p] == ch)  break;
+   if (v == 0) {                       // give it back
+      if (p < BITS (_fxc)) {
+         _fxc [p].Pick (FX_NONE, FX_NONE, FX_NONE);   // wipe fer next
+         MemSet (_fxc [p]._bL, 0, _nFr * sizeof (smp));
+         MemSet (_fxc [p]._bR, 0, _nFr * sizeof (smp));
+         _fxcCh [p] = 0xFF;
+      }
+      c->fxCh = 0;   c->fxc = nullptr;
+      return;
+   }
+   if (p >= BITS (_fxc)) {             // need a new one
+      for (p = 0;  p < BITS (_fxc);  p++)  if (_fxcCh [p] == 0xFF)  break;
+      if (p >= BITS (_fxc))
+{DBG("Syn::FxChSet ch=`d - all `d insert chains in use", ch+1, BITS (_fxc));
+       return;}
+      _fxcCh [p] = ch;
+   }
+   _fxc [p].Load (& _fxChn [v-1]);
+   c->fxCh = v;   c->fxChMix = _fxChn [v-1].mix;   c->fxc = & _fxc [p];
 }
 
 
@@ -1278,25 +1369,23 @@ TRX("   nFr=`d frq=`d", _nFr, _frq);
    _maxChn = 0;
    _maxVc  = _nVc = _vcNo = _dth = 0;
    _maxLvl = 1.0;
-   _intp = new smp [_nFr];   _mixL = new smp [_nFr];
-                             _mixR = new smp [_nFr];
+   _intp = new smp [_nFr];
+   _mixL = new smp [_nFr];   _mixR = new smp [_nFr];
    _fx1L = new smp [_nFr];   _fx1R = new smp [_nFr];
    _fx2L = new smp [_nFr];   _fx2R = new smp [_nFr];
-   MemSet (_intp,  0, _nFr * sizeof (smp));
-   MemSet (_mixL,  0, _nFr * sizeof (smp));
-   MemSet (_mixR,  0, _nFr * sizeof (smp));
-   MemSet (_fx1L,  0, _nFr * sizeof (smp));
-   MemSet (_fx1R,  0, _nFr * sizeof (smp));
-   MemSet (_fx2L,  0, _nFr * sizeof (smp));
-   MemSet (_fx2R,  0, _nFr * sizeof (smp));
+   MemSet (_intp, 0, _nFr*sizeof(smp));
+   MemSet (_mixL, 0, _nFr*sizeof(smp));   MemSet (_mixR, 0, _nFr*sizeof(smp));
+   MemSet (_fx1L, 0, _nFr*sizeof(smp));   MemSet (_fx1R, 0, _nFr*sizeof(smp));
+   MemSet (_fx2L, 0, _nFr*sizeof(smp));   MemSet (_fx2R, 0, _nFr*sizeof(smp));
    _fx [0].Init (_frq, _nFr);   _fx [1].Init (_frq, _nFr);
-   _fx [0].Pick (FX_PLT, FX_NONE, 0);       // defaults:  fx1 plate
-   _fx [1].Pick (FX_CHO, FX_NONE, 0);       //            fx2 chorus
-   LoadFx ();
-   if (! (_wav = wav))                 // to .wav file or live to pipewire
-      _sn.Init ("syn", Mix, _frq, _nFr);
-TRX("Syn::Init end");
-}                                      // stereo sbyt2 (to double buffer)
+   _fx [0].Pick (FX_PLT, FX_NONE, 0);  // fx1 plate
+   _fx [1].Pick (FX_CHO, FX_NONE, 0);  // fx2 chorus
+   for (ubyte p = 0;  p < BITS (_fxc);  p++)      // insert chain pool
+      {_fxc [p].Init (_frq, _nFr);   _fxcCh [p] = 0xFF;}
+   LoadFx ();                          // to .wav file or live to pipewire
+   if (! (_wav = wav))  _sn.Init ("syn", Mix, _frq, _nFr);
+TRX("Syn::Init end");                  // stereo sbyt2 (to double buffer)
+}
 
 
 void Syn::Quit ()
@@ -1308,5 +1397,6 @@ TRX("Syn::Quit bgn");
                                   if (_mixR)  delete [] _mixR;
    delete [] _fx1L;   delete [] _fx1R;   delete [] _fx2L;   delete [] _fx2R;
    _fx [0].Quit ();   _fx [1].Quit ();
+   for (ubyte p = 0;  p < BITS (_fxc);  p++)  _fxc [p].Quit ();
 TRX("Syn::Quit end");
 }

@@ -14,7 +14,7 @@ typedef ubyt8 phase;                   // hi ubyt4 is int pos, lo ubyt4 is fract
 
 const ubyt2 MID14 = 64 << 7;           // mid point of a midi 14 bit int (pBnd)
 
-#include "synfx.h"                     // effects: reverb, etc
+#include "synfx.h"                     // effects: reverb, chorus, etc
 
 struct Channel {
    ubyte hold, snd;
@@ -22,9 +22,12 @@ struct Channel {
    ubyte pBnR, pStp,
          fCut, fRes, vCut, vol, pan,
          fx1, fx2, dry,                // fx send levels, dry level
+         fxCh, fxChMix,                // insert chain # (0 none), its mix
+         fxDest, fxParm,               // where fxData goes, what param
          glide, glRate, glFrom,        // prev note, portam on/off, rate, fr key
          nNt, pNt, x [12];             // nt,tm shift reg to set pNt right
    ubyt4 nTm;
+   FxChn *fxc;                         // our insert chain (in Syn's pool)
    BStr  env;
    void Init ();
    void Dump ();
@@ -189,6 +192,9 @@ public:
           *_fx2L, *_fx2R;
    FxProc  _fx [2];                    // fx processors on _fx1L,R _fx2L,R
    Arr<FxPre,64>   _fxPre;             // fx preset bank from fx.txt
+   FxChn   _fxc [16];                  // insert chain pool
+   ubyte   _fxcCh [16];                // ...chain's channel (0xFF = free)
+   Arr<FxPre,64>   _fxChn;             // chain preset bank from fx_ch.txt
 
    ThLock  _lok;                       // lock - so i don't step on _sn
    bool    _trx;                       // syn specific TRX  like TRC
@@ -200,6 +206,8 @@ public:
 
    void  LoadEnv ();
    void  LoadFx  ();
+   void  LoadFxF (const char *fn, Arr<FxPre,64> *pr, bool ch);
+   void  FxChSet (ubyte ch, ubyte v);
    void  WipeSnd ();
    void  LoadSnd (TStr *snd, ubyte maxch);
 

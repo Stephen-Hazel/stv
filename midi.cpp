@@ -192,7 +192,7 @@ bool MidiDevLst::GetPos (char io, ubyte pos,
 
 
 //______________________________________________________________________________
-MCCRow MCC [64];
+MCCRow MCC [128];
 ubyte NMCC;
 
 void MCCDump ()
@@ -208,6 +208,7 @@ void MCCInit ()
   ubyte  r;
    StrFmt (fn, "`s/device/cc.txt", App.Path (s, 'd'));
    t.Load (fn, CC("#"), 5, 128);   NMCC = (ubyte)t.NRow ();
+   if (NMCC > BITS (MCC))  NMCC = BITS (MCC);
    for (r = 0;  r < NMCC;  r++) {
 //TODO add error checkin...:(
       StrCp (MCC [r].s,              t.Get (r, 0));
