@@ -131,7 +131,7 @@ public:
    smp   oStp ()    {return x [0] ? o [0] : 0.;} // if set return o else default
    smp   oCnt ()    {return x [1] ? o [1] : 0.;}
    smp   fCut ()    {return x [2] ? o [2] : 1.;}
-   smp   fRes ()    {return x [3] ? o [3] : 0.;}
+   smp   fRes ()    {return x [3] ? o [3] : 1.;}
    smp   amp  ()    {return x [4] ? o [4] : 1.;}
    smp   pan  ()    {return x [5] ? o [5] : 0.;}
 };
