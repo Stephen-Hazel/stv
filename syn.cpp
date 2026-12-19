@@ -1252,6 +1252,7 @@ void Syn::LoadFxF (const char *fnm, Arr<FxPre,64> *pr, bool ch)
   };
   sbyt4  rvT;
   struct {const char *nm;   ubyte prm;} st [] = {     // = docs/fx.txt
+                         // n pianocheetah's device/syn/fxparm.txt - in step!
      {"rvType", FP_RTYP }, {"rvSize", FP_RSIZ }, {"rvTime", FP_TIME },
      {"rvDamp", FP_DAMP }, {"rvPre",  FP_PRE  }, {"rvLvl",  FP_RLVL },
      {"chRate", FP_CRATE}, {"chDep",  FP_CDEP }, {"chDly",  FP_CDLY },
