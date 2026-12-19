@@ -464,8 +464,18 @@ void Env::ReDur ()
    }
 }
 
-void Env::Init (ubyte iid, ubyte icid, char *mod)
+static smp RanU (ubyt4 sd, ubyt4 a, ubyt4 b)
+// 0..1 from note seed sd n env a, stage b - same fer a note's L,R voices
+{ ubyt4 h = sd ^ (a * 0x9E3779B9u) ^ (b * 0x85EBCA6Bu);
+   h ^= h >> 16;   h *= 0x7FEB352Du;   h ^= h >> 15;   h *= 0x846CA68Bu;
+   h ^= h >> 16;
+   return (smp)(h >> 8) / 16777215.;
+}
+
+
+void Env::Init (ubyte iid, ubyte icid, char *mod, EnvStg *buf, ubyte *nBuf)
 // init my destination n stages' stuff.
+// stages w ran levels get copied into buf (the voice's) n randomized
 { char *p;
    id = iid;   cid = icid;   lvlX = durX = 0;
   Channel *ch = & Sy._chn [cid];
@@ -480,6 +490,27 @@ DBG("hey durX=`d => 12", durX);   durX = 12;}
    dx  =     durX ? (((int)(31. * Mu (ch->x [durX-1])) + 1) / 32.) : 1.;
    dst =            Sy._env [id].dst;       // ^so we can see if it changes :/
    stg = & Sy._stg [Sy._env [id].stg];
+  ubyte n, i;
+  bool  rn = false;
+   for (n = 0;  stg [n].dur;  n++)  if (stg [n].ran)  rn = true;
+   if (stg [n].ran)  rn = true;
+   n++;                                     // n = #stages w end one
+   if (rn && buf && nBuf) {
+      if (*nBuf + n > 16)
+DBG("Env::Init `s - no room fer ran stages", Sy._env [id].nm);
+      else {
+        EnvStg *c = & buf [*nBuf];   *nBuf += n;
+        bool    bi = ((dst <= 1) || (dst == 5));  // osc*,pan -1..1 else 0..1
+         MemCp (c, stg, n * sizeof (EnvStg));
+         for (i = 0;  i < n;  i++)  if (c [i].ran) {
+           smp u = RanU (Sy._ranNt, iid, i);
+            c [i].lvl = stg [i].lvl * (bi ? (2. * u - 1.) : u);
+         }
+         for (i = 0;  c [i].dur;  i++)
+            c [i].dir = (c [i].lvl <= c [i+1].lvl) ? 1 : -1;
+         stg = c;
+      }
+   }
    s = 0;   p = 0;   lvl = stg [0].lvl;     // initial stg pos, n level
    ReDur ();                                // period
 }
@@ -524,13 +555,13 @@ void EnvO::Init (ubyte cid, char *es)
   ubyte i, j;
    StrCp (b, es);
   ColSep ss (b, 17);                   // envelope init from it's str
-   MemSet (x, 0, 6);
+   MemSet (x, 0, 6);   nRs = 0;
    for (e.Ln = i = 0;  (i < 16) && ss.Col [i][0];  i++) {
       StrCp (enm, ss.Col [i]);         // get just the env name (split on .)
       if (p = StrCh (enm, '.'))  *p++ = '\0';    // p set to any env modulators
       for (j = 0;  j < Sy._env.Ln;  j++)         // (or nullptr)
          if (! StrCm (enm, Sy._env [j].nm)) {
-            e.Ins ();       e [i].Init (j, cid, p);
+            e.Ins ();       e [i].Init (j, cid, p, rs, & nRs);
             x [e [i].dst] = 1;
             o [e [i].dst] = e [i].lvl;
          }
@@ -852,6 +883,8 @@ void Syn::NtOn (ubyte ch, ubyte key, ubyte vel, char *es)
   ubyt2 sm, i, j;
   TStr  ts;
    if (vel == 0)  return NOff (ch, key, 0);
+   _ranSd = _ranSd * 1664525u + 1013904223u;     // env ran:  new note seed
+   _ranNt = _ranSd;
 
    if ((key >= 128) || (vel >= 128)) {
 DBG("Syn::NtOn  bad key,vel ch=`d key=`s vel=`d", ch+1, MKey2Str(ts,key), vel);
@@ -1215,7 +1248,10 @@ TRX("envcfg `d `s dst=`d stg=`d", en, ss.Col[0], d, st);
                if (*ch == '.')  d = d * 3 / 2;  // dotted
                if (*ch == '3')  d = d * 2 / 3;  // triplet
             }
-         _stg [st].lvl = Str2R (ss.Col [0]);
+         _stg [st].ran = MemCm (ss.Col [0], "ran", 3) ? false : true;
+         _stg [st].lvl = _stg [st].ran ?          // ran[range] or level
+                         (ss.Col [0][3] ? Str2R (& ss.Col [0][3]) : 1.) :
+                          Str2R (ss.Col [0]);
          _stg [st].dur = d;
          if (! StrCm (ss.Col [2], "sin"))
                _stg [st].crv = -1.;
@@ -1362,6 +1398,7 @@ TRX("Syn::Init bgn");
    _trx = false;                       // TRX() here,  not TRC(),trc.cfg
    _nFr = 64;   _frq = 48000;
 TRX("   nFr=`d frq=`d", _nFr, _frq);
+   _ranSd = _ranNt = 12345;            // env ran - same every run
    InitLookup ();   LoadEnv ();    // goin live to sound card
    MemSet (_snd, 0, sizeof (_snd));   _nSnd = 0;
    MemSet (_drm, 0, sizeof (_drm));

@@ -95,6 +95,7 @@ struct EnvStg {
          mul,                          // running exponential curve calc
          add;                          //    (>0 means loop me)
    sbyte dir;                          // +1 increasing level, -1 decr
+   bool  ran;                          // lvl random per note (lvl = range)
 };
 
 
@@ -108,7 +109,8 @@ public:
    ubyt4   p;                          // period buffer we're on - just incs
    smp     lvl;                        // output level
    void ReDur ();
-   void Init (ubyte id, ubyte cid, char *mod = nullptr);
+   void Init (ubyte id, ubyte cid, char *mod = nullptr,
+              EnvStg *buf = nullptr, ubyte *nBuf = nullptr);
    smp  Mix ();
    bool End ()  {return stg [s].dur == 0;}
    void SetStg (sbyte st)   {s = st;}
@@ -118,6 +120,8 @@ public:
 class EnvO {  // a full set of envelopes operating on the voice
 public:
    Arr<Env,16> e;  // envelope array
+   EnvStg rs [16]; // stage copies fer envs w ran levels
+   ubyte  nRs;
    smp  o [6];     // output for oStp=0 oCnt=1 fCut=2 fRes=3 amp=4 pan=5
    bool x [6];     // was voice dest set?
    void  Init (ubyte cid, char *es);   // init array of envs - es
@@ -187,6 +191,7 @@ public:
    ubyt2   _maxVc;                     // #used, max we ever used
    smp     _maxLvl;                    // max level we ever did
    ubyt4   _dth, _vcNo;                // dither pos, count of voices so far
+   ubyt4   _ranSd, _ranNt;             // env ran:  seed, this note's seed
    smp    *_intp, *_mixL, *_mixR;      // bufs: interpolation, mix left n right
    smp    *_fx1L, *_fx1R,              // fx send bufs (stereo, after pan)
           *_fx2L, *_fx2R;
