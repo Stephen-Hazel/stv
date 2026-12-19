@@ -511,7 +511,7 @@ DBG("Env::Init `s - no room fer ran stages", Sy._env [id].nm);
          stg = c;
       }
    }
-   s = 0;   p = 0;   lvl = stg [0].lvl;     // initial stg pos, n level
+   s = 0;   this->p = 0;   lvl = stg [0].lvl;   // init stg pos, n level
    ReDur ();                                // period
 }
 
