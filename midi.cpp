@@ -319,6 +319,19 @@ char *MCtl2Str (char *s, ubyt2 c, char raw)      // cc ubyt2 to raw str
    return s;
 }
 
+char *MCtlNm (char *s)                           // std raw cc str to MCC name
+// for mid2song only - live midi in uses ccin,ccmap
+// leave the rest raw:  cc92,94,95.. mean other things in .mids than in cc.txt
+// and cc120,121,123 don't go out as part of a song
+{ static const ubyte std [] = {5, 7, 8, 10, 11, 64, 65, 66, 67, 68, 84, 91, 93};
+  ubyt2 c = MCtl (s);
+  ubyte i, r;
+   for (i = 0;  i < BITS (std);  i++)  if (c == MC_CC + std [i])
+      for (r = 0;  r < NMCC;  r++)  if (c == MCC [r].raw)
+         return StrCp (s, MCC [r].s);
+   return s;
+}
+
 char *MNt2Str (char *o, MidiEv *e)
 { TStr s;
    return StrFmt (o, "`s`c`d",

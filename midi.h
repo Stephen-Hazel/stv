@@ -270,6 +270,7 @@ extern ubyte MDrm2Grp   (ubyte b);            // key to grp #
 
 extern ubyt2 MCtl     (char *s);
 extern char *MCtl2Str (char *s, ubyt2 c, char raw = '\0');
+extern char *MCtlNm   (char *s);            // std raw cc str to cc.txt name
 extern char *MNt2Str  (char *s, MidiEv *e);
 
 struct CtlPDef {ubyte val;  WStr str;};
