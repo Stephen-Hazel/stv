@@ -9,7 +9,8 @@
 //    GateRv - gated reverb
 //    Reverb - plate, room, hall or gate in 1 slot (rvType)
 //    Exciter- sparkle
-//    Dist   - guitar amp:  8x oversampled clip stages, tone stack, cab
+//    Dist   - guitar amps n pedals:  8x oversampled clip stages, tone
+//             stack, cab, noise gate (dsType picks which)
 //    FxEng  - 1 of each engine above, n Set () fer their params
 //    FxProc - DPM style fx processor:  2 slots of the above, routed
 //             series or parallel.  presets from device/syn/fx.txt
@@ -69,7 +70,9 @@ const ubyte FP_RTYP  =  0,             // reverb type 0-5
             FP_DAMT  = 23,             // distortion drive
             FP_DTON  = 24,             // distortion tone
             FP_DLVL2 = 25,             // distortion level
-            FP_N     = 26;             // # params
+            FP_DTYP  = 26,             // distortion type 0-4
+            FP_DGAT  = 27,             // distortion noise gate
+            FP_N     = 28;             // # params
 
 const ubyte FX_NONE = 0,  FX_DLY = 1,  FX_PLT = 2,  FX_CHO = 3,  // slot fx
             FX_EQ   = 4,  FX_XC  = 5,  FX_DS  = 6;   // FX_PLT = any reverb
@@ -762,6 +765,18 @@ class Dist {                           // guitar amp distortion
 //    above 5k (a 4x12 speaker) => dc block => dsLvl
 // an "insert" fx.  L in => L amp => L out, R same (2 amps, all state
 // [2] fer L,R;  coefficients shared)
+//
+// that's dsType 0.  the others swap the filters n clippin:
+//    1 metal    tight lows, 3 clip stages (12 dB more gain), scooped mids
+//    2 buzzsaw  Boss HM-2 all the way up:  hard clip, then big 100 Hz n
+//               1.1k humps
+//    3 fuzz     Big Muff:  2 even, dark clip stages, mids scooped after
+//    4 octave   fuzz w the wave folded up (fabs) first, so it's an octave
+//               higher
+// on those, dsTone is a treble n bass tilt instead of the Bassman stack
+//
+// noise gate (dsGate):  listens to the clean input, shuts the amp's output
+// when it's under the threshold.  each side opens over it, shuts 6 dB under
    enum { NTP = 256, OS = 8 };         // fir taps, oversampling
    real  _frq, _g1, _g2;
    BiQ   _hpIn [2], _mid [2], _cab [2][5];
@@ -774,6 +789,13 @@ class Dist {                           // guitar amp distortion
          _tx [2][3], _ty [2][3];       //            history
    real  _dcX [2], _dcY [2];
    smp   _wet;
+   ubyte _typ, _amtV, _tonV;           // dsType, last dsAmt, last dsTone
+   real  _g3, _lev;                    // 3rd stage gain, type's out level
+   BiQ   _voi [2][2], _tilt [2][2];    // type's eq, dsTone (type 1-4)
+   real  _s3Hp [2], _s3Lp [2];
+   real  _gThr, _gDec, _gAtt, _gRel,   // gate:  threshold (0 = off), speeds
+         _gEnv [2], _gAmp [2];         //        input level, our gain
+   bool  _gOpn [2];
 
    static real Clip (real x)           // asymmetric soft clip
    {  return tanh (x + 0.25) - 0.24491866;  }     // tanh(.25)
@@ -830,6 +852,66 @@ class Dist {                           // guitar amp distortion
       return y;
    }
 
+   real K (real hz)  {return 1. - exp (-2. * M_PI * hz / (_frq * OS));}
+
+   real Stg (real a, real *hp, real *lp, real lpK)  // between stage filters
+   {  *hp += _hpK * (a - *hp);   a -= *hp;
+      *lp += lpK  * (a - *lp);   return *lp;
+   }
+
+   real Clips (ubyte s, real u)        // type 1-4's clippin, at 8x
+   { real a;
+      switch (_typ) {
+         case 1:                       // metal
+            a = Stg (Clip ( u * _g1), & _s1Hp [s], & _s1Lp [s], _lp1K);
+            a = Stg (Clip (-a * _g2), & _s2Hp [s], & _s2Lp [s], _lp1K);
+            return Stg (tanh (a * _g3), & _s3Hp [s], & _s3Lp [s], _lp2K);
+         case 2:                       // buzzsaw
+            a = Stg (tanh (u * _g1), & _s1Hp [s], & _s1Lp [s], _lp1K);
+            a *= _g2;
+            if (a > 0.7)  a = 0.7;   else if (a < -0.7)  a = -0.7;
+            return Stg (a, & _s2Hp [s], & _s2Lp [s], _lp2K);
+         case 4:                       // octave
+            u = fabs (tanh (u * _g1 * 0.5));   // folded.  Stg takes dc out
+            a = Stg (u * 2., & _s1Hp [s], & _s1Lp [s], _lp1K);
+            break;
+         default:                      // fuzz
+            a = Stg (tanh (u * _g1), & _s1Hp [s], & _s1Lp [s], _lp1K);
+      }
+      return Stg (tanh (a * _g2), & _s2Hp [s], & _s2Lp [s], _lp2K);
+   }
+
+   void Voice ()                       // set filters fer _typ
+   { static const real T [5][18] = {
+   // low cut, mid hz,db,q | lp 1, lp 2 | voicing hz,db,q x2 |
+   //    cab thump hz,db, presence hz,db, roll off hz | level
+      {100.,  720., 6., 0.8,   9000., 7000.,   1000., 0.,1., 1000., 0.,1.,
+       110., 4.,  2400., 3.,  5000.,   0.6},
+      {130.,  850., 9., 0.6,   9000., 6500.,    600.,-9.,.8, 3000., 3.,1.,
+       120., 6.,  3200., 4.,  5500.,   0.3},
+      { 70., 1000., 4., 0.7,   9000., 8000.,    100., 8.,1., 1100.,10.,1.1,
+       110., 2.,  2700., 6.,  6000.,   0.22},
+      { 45., 1000., 0., 1.0,   4000., 4000.,    900.,-8.,.6,  100., 3.,1.,
+       100., 3.,  2000., 2.,  5500.,   0.32},
+      { 80., 1000., 0., 1.0,   9000., 6000.,    700., 3.,.8,  100., 0.,1.,
+       110., 3.,  2200., 3.,  5500.,   0.22}
+     };
+     const real *t = T [_typ];
+      for (ubyte s = 0;  s < 2;  s++) {
+         _hpIn [s].HiP (t [0], 0.707, _frq);
+         _mid [s].Peak (t [1], t [2], t [3], _frq);
+         _voi [s][0].Peak (t [6], t [7],  t [8],  _frq);
+         _voi [s][1].Peak (t [9], t [10], t [11], _frq);
+         _cab [s][0].HiP (  80., 0.707,            _frq);
+         _cab [s][1].Peak (t [12], t [13], 1.4,    _frq);
+         _cab [s][2].Peak (t [14], t [15], 1.,     _frq);
+         _cab [s][3].LoP (t [16], 0.707,           _frq);
+         _cab [s][4].LoP (t [16], 1.1,             _frq);
+      }
+      _hpK  = K (20.);   _lp1K = K (t [4]);   _lp2K = K (t [5]);
+      _lev = t [17];
+   }
+
 public:
    void Init (ubyt4 frq)
    { real fc = 0.45 / OS, x, w, sum = 0.;
@@ -844,24 +926,20 @@ public:
          sum += _fir [i];
       }
       for (i = 0;  i < NTP;  i++)  _fir [i] /= sum;  // unity dc gain
-      for (ubyte s = 0;  s < 2;  s++) {
-         _hpIn [s].HiP (100., 0.707, frq);
-         _mid [s].Peak (720., 6., 0.8, frq);
-         _cab [s][0].HiP (  80., 0.707,      frq);
-         _cab [s][1].Peak (110., 4.,  1.4,   frq);
-         _cab [s][2].Peak (2400., 3., 1.,    frq);
-         _cab [s][3].LoP (5000., 0.707,      frq);
-         _cab [s][4].LoP (5000., 1.1,        frq);
-      }
-      _hpK  = 1. - exp (-2. * M_PI *   20. / (frq * OS));
-      _lp1K = 1. - exp (-2. * M_PI * 9000. / (frq * OS));
-      _lp2K = 1. - exp (-2. * M_PI * 7000. / (frq * OS));
-      Amt (60);   ToneV (64);   Wet (127);   Wipe ();
+      _gDec = exp (-1. / (0.012 * frq));        // 12 ms level fall
+      _gAtt = 1. - exp (-1. / (0.0005 * frq));  // opens in .5 ms
+      _gRel = 1. - exp (-1. / (0.008  * frq));  // shuts in 8 ms
+      _typ = 0;   Voice ();
+      Amt (60);   ToneV (64);   Wet (127);   Gate (0);   Wipe ();
    }
 
    void Wipe ()
    {  for (ubyte s = 0;  s < 2;  s++) {
          _hpIn [s].Wipe ();   _mid [s].Wipe ();
+         for (ubyte i = 0;  i < 2;  i++)  {_voi  [s][i].Wipe ();
+                                           _tilt [s][i].Wipe ();}
+         _s3Hp [s] = _s3Lp [s] = _gEnv [s] = _gAmp [s] = 0.;
+         _gOpn [s] = false;
          for (ubyte i = 0;  i < 5;  i++)  _cab [s][i].Wipe ();
          _uP [s] = _dP [s] = 0;
          _s1Hp [s] = _s1Lp [s] = _s2Hp [s] = _s2Lp [s] = 0.;
@@ -872,27 +950,58 @@ public:
    }
 
 // params from CCs  (0-127)
+   void Type (ubyte v)                 // 0 amp 1 metal 2 buzzsaw 3 fuzz
+   {  if (v > 4)  v = 4;               // 4 octave
+      if (v == _typ)  return;
+      _typ = v;   Voice ();   Amt (_amtV);   ToneV (_tonV);   Wipe ();
+   }
    void Amt (ubyte v)                  // gain 6 - 60 dB, split over stages
    { real g = pow (10., (6. + v / 127. * 54.) / 20.);
-      _g1 = sqrt (g) * 1.5;   _g2 = sqrt (g) / 1.5;
+      _amtV = v;
+      _g1 = sqrt (g) * 1.5;   _g2 = sqrt (g) / 1.5;   _g3 = 1.;
+      if (_typ == 1)                   // metal:  12 dB more n 3 stages
+         {g = cbrt (g * 4.);   _g1 = g * 1.5;   _g2 = g;   _g3 = g / 1.5;}
    }
    void ToneV (ubyte v)                // dark .. bright
    { real t = v / 127.;
-      Tone (t, 0.5, 1. - 0.6 * t);
+      _tonV = v;
+      if (_typ == 0)  {Tone (t, 0.5, 1. - 0.6 * t);   return;}
+      for (ubyte s = 0;  s < 2;  s++) {
+         _tilt [s][0].LoSh ( 250.,  4. -  8. * t, _frq);
+         _tilt [s][1].HiSh (1800., -9. + 18. * t, _frq);
+      }
    }
+   void Gate (ubyte v)                 // 0 off, 1-127 = -80 to -20 dB
+   {  _gThr = v ? pow (10., (-80. + v / 127. * 60.) / 20.) : 0.;  }
    void Wet (ubyte v)  {_wet = v / 127.;}
 
    void Mix (smp *iL, smp *iR, smp *mL, smp *mR, ubyt4 nFr)
    { real x, u, a, y;
      ubyt4 i, p, k, n;
       for (ubyte s = 0;  s < 2;  s++)  for (i = 0;  i < nFr;  i++) {
-         x = _mid [s].Mix (_hpIn [s].Mix ((s ? iR : iL) [i]));
+         x = (s ? iR : iL) [i];
+         if (_gThr > 0.) {             // noise gate
+            a = fabs (x);
+            _gEnv [s] = (a > _gEnv [s]) ? a : (_gEnv [s] * _gDec);
+            if      (_gEnv [s] > _gThr)       _gOpn [s] = true;
+            else if (_gEnv [s] < _gThr / 2.)  _gOpn [s] = false;
+            if (_gOpn [s])  _gAmp [s] += _gAtt * (1. - _gAmp [s]);
+            else {
+               _gAmp [s] -= _gRel * _gAmp [s];
+               if (_gAmp [s] < 1e-6)  _gAmp [s] = 0.;
+            }
+         }
+         x = _mid [s].Mix (_hpIn [s].Mix (x));
          _uH [s][_uP [s]] = x;         // up:  zero stuffed, polyphase
          for (p = 0;  p < OS;  p++) {
             for (u = 0., k = 0;  k < NTP/OS;  k++)
                u += _fir [k*OS + p] *
                     _uH [s][(_uP [s] + NTP/OS - k) % (NTP/OS)];
             u *= OS;
+            if (_typ) {
+               _dH [s][_dP [s]] = Clips (s, u);
+               _dP [s] = (_dP [s] + 1) % NTP;   continue;
+            }
             a = Clip (u * _g1);                       // stage 1
             _s1Hp [s] += _hpK  * (a - _s1Hp [s]);   a -= _s1Hp [s];
             _s1Lp [s] += _lp1K * (a - _s1Lp [s]);   a  = _s1Lp [s];
@@ -904,11 +1013,15 @@ public:
          _uP [s] = (_uP [s] + 1) % (NTP/OS);
          for (y = 0., n = 0;  n < NTP;  n++)          // down: every 8th
             y += _fir [n] * _dH [s][(_dP [s] + NTP - 1 - n) % NTP];
-         y = ToneMix (s, y);
+         if (_typ)  y = _tilt [s][1].Mix (_tilt [s][0].Mix (
+                         _voi [s][1].Mix (_voi  [s][0].Mix (y))));
+         else       y = ToneMix (s, y);
          for (n = 0;  n < 5;  n++)  y = _cab [s][n].Mix (y);
          _dcY [s] = y - _dcX [s] + 0.995 * _dcY [s];   _dcX [s] = y;  // dc
          if (fabs (_dcY [s]) < 1e-25)  _dcY [s] = 0.;              // block
-         (s ? mR : mL) [i] += 0.6 * _wet * _dcY [s];
+         y = _lev * _wet * _dcY [s];
+         if (_gThr > 0.)  y *= _gAmp [s];
+         (s ? mR : mL) [i] += y;
       }
    }
 };
@@ -995,6 +1108,8 @@ public:
          case FP_DAMT:  _ds.Amt     (v);  break;
          case FP_DTON:  _ds.ToneV   (v);  break;
          case FP_DLVL2: _ds.Wet     (v);  break;
+         case FP_DTYP:  _ds.Type    (v);  break;
+         case FP_DGAT:  _ds.Gate    (v);  break;
       }
    }
 };

@@ -1285,8 +1285,12 @@ void Syn::LoadFxF (const char *fnm, Arr<FxPre,64> *pr, bool ch)
   struct {const char *nm;   ubyte rt;} rv [] = {      // reverb types
      {"plate", 0}, {"room", 1}, {"hall", 2},          // => FX_PLT slot
      {"gate1", 3}, {"gate2", 4}, {"gate3", 5}         //    + rvType
+  },
+     ds [] = {                                        // dist types
+     {"dist", 0}, {"metal", 1}, {"buzzsaw", 2},       // => FX_DS slot
+     {"fuzz", 3}, {"octave", 4}                       //    + dsType
   };
-  sbyt4  rvT;
+  sbyt4  rvT, dsT;
   struct {const char *nm;   ubyte prm;} st [] = {     // = docs/fx.txt
                          // n pianocheetah's device/syn/fxparm.txt - in step!
      {"rvType", FP_RTYP }, {"rvSize", FP_RSIZ }, {"rvTime", FP_TIME },
@@ -1297,9 +1301,10 @@ void Syn::LoadFxF (const char *fnm, Arr<FxPre,64> *pr, bool ch)
      {"eqLoF",  FP_EQLF }, {"eqLoG",  FP_EQLG }, {"eqHiF",  FP_EQHF },
      {"eqHiG",  FP_EQHG }, {"eqLvl",  FP_EQLV }, {"xcFrq",  FP_XFRQ },
      {"xcAmt",  FP_XAMT }, {"xcLvl",  FP_XLVL }, {"dsAmt",  FP_DAMT },
-     {"dsTone", FP_DTON }, {"dsLvl",  FP_DLVL2}
+     {"dsTone", FP_DTON }, {"dsLvl",  FP_DLVL2}, {"dsType", FP_DTYP },
+     {"dsGate", FP_DGAT }
   };
-  StrArr t ("fx", 64, 64*sizeof(TStr));
+  StrArr t ("fx", 256, 256*sizeof(TStr));
    App.Path (fn, 'd');   StrAp (fn, CC("/device/syn/"));   StrAp (fn, fnm);
    t.Load (fn);
    pr->Ln = 0;
@@ -1312,13 +1317,17 @@ void Syn::LoadFxF (const char *fnm, Arr<FxPre,64> *pr, bool ch)
       if (StrLn (ss.Col [0]) >= sizeof (WStr))  ss.Col [0][sizeof (WStr)-1] = 0;
       StrCp (p->nm, ss.Col [0]);
       p->s [0] = p->s [1] = p->s [2] = FX_NONE;
-      p->rte = p->n = 0;   p->lvl = p->mix = 127;   rvT = -1;
+      p->rte = p->n = 0;   p->lvl = p->mix = 127;
+      rvT = dsT = -1;
       for (x = 0;  x < ns;  x++) {     // slots
          for (j = 0;  j < BITS (fx);  j++)
             if (! StrCm (ss.Col [1+x], CC(fx [j])))  p->s [x] = (ubyte)j;
          for (j = 0;  j < BITS (rv);  j++)        // a reverb type name?
             if (! StrCm (ss.Col [1+x], CC(rv [j].nm)))
                {p->s [x] = FX_PLT;   rvT = rv [j].rt;}
+         for (j = 0;  j < BITS (ds);  j++)        // a dist type name?
+            if (! StrCm (ss.Col [1+x], CC(ds [j].nm)))
+               {p->s [x] = FX_DS;   dsT = ds [j].rt;}
          for (j = 0;  j < x;  j++)     // 1 of each engine only
             if ((p->s [x] != FX_NONE) && (p->s [x] == p->s [j])) {
 DBG("Syn::LoadFxF `s `s: 2nd `s dropped", fnm, p->nm, ss.Col [1+x]);
@@ -1327,6 +1336,10 @@ DBG("Syn::LoadFxF `s `s: 2nd `s dropped", fnm, p->nm, ss.Col [1+x]);
       }
       if (rvT >= 0)                    // it sets rvType first thing
          {p->prm [0] = FP_RTYP;   p->v [0] = (ubyte)rvT;   p->n = 1;}
+      if (dsT >= 0) {                  // dsType too, n gate off unless listed
+         p->prm [p->n] = FP_DTYP;   p->v [p->n++] = (ubyte)dsT;
+         p->prm [p->n] = FP_DGAT;   p->v [p->n++] = 0;
+      }
       if (! ch)
          for (j = 0;  j < BITS (rt);  j++)
             if (! StrCm (ss.Col [3], CC(rt [j])))  p->rte = (ubyte)j;
