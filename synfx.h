@@ -14,6 +14,7 @@
 //    Comp   - compressor
 //    Phaser - 4 stage, like an MXR Phase 90
 //    Wah    - auto wah, opens the harder ya play
+//    Crush  - bitcrush, fewer bits n a lower sample rate
 //    FxEng  - 1 of each engine above, n Set () fer their params
 //    FxProc - DPM style fx processor:  2 slots of the above, routed
 //             series or parallel.  presets from device/syn/fx.txt
@@ -88,11 +89,15 @@ const ubyte FP_RTYP  =  0,             // reverb type 0-5
             FP_WRES  = 38,             // auto wah resonance
             FP_WREL  = 39,             // auto wah release
             FP_WLVL  = 40,             // auto wah level
-            FP_N     = 41;             // # params
+            FP_BAMT  = 41,             // bitcrush amount (fewer bits)
+            FP_BRAT  = 42,             // bitcrush rate reduction
+            FP_BLVL  = 43,             // bitcrush level
+            FP_N     = 44;             // # params
 
 const ubyte FX_NONE = 0,  FX_DLY = 1,  FX_PLT = 2,  FX_CHO = 3,  // slot fx
             FX_EQ   = 4,  FX_XC  = 5,  FX_DS  = 6,   // FX_PLT = any reverb
-            FX_CMP  = 7,  FX_PHA = 8,  FX_WAH = 9,  FX_N = 10;
+            FX_CMP  = 7,  FX_PHA = 8,  FX_WAH = 9,
+            FX_CRU  = 10, FX_N   = 11;
 
 
 class DLine {                          // delay line - ring buf o past smps
@@ -1187,6 +1192,42 @@ public:
 };
 
 
+class Crush {                          // bitcrush - old game console, sampler
+// holds each smp till the lower rate's next one (makes metallic tones),
+// then rounds it to fewer levels (makes grit).  no smoothin on purpose.
+// levels are spread over +-.35, about as loud as a channel gets, so a few
+// bits still do somethin.  rounds to 0 so silence stays silent.
+// an "insert" fx
+   real _frq, _stp, _inc, _pos,        // level step, rate / _frq, phase
+        _hL, _hR;                      // held smps
+   smp  _wet;
+
+public:
+   void Init (ubyt4 frq)
+   {  _frq = frq;   Amt (98);   Rate (59);   Wet (127);   Wipe ();  }
+   void Wipe ()  {_pos = 1.;   _hL = _hR = 0.;}
+
+// params from CCs  (0-127)
+   void Amt  (ubyte v)                 // 16 - 3 bits
+   {  _stp = 0.35 * pow (2., 1. - (16. - 13. * v / 127.));  }
+   void Rate (ubyte v)                 // all of em down to 1/48 (1k Hz)
+   {  _inc = pow (48., v / -127.);  }
+   void Wet  (ubyte v)  {_wet = v / 127.;}
+
+   void Mix (smp *iL, smp *iR, smp *mL, smp *mR, ubyt4 nFr)
+   {  for (ubyt4 i = 0;  i < nFr;  i++) {
+         if ((_pos += _inc) >= 1.) {
+            _pos -= 1.;   if (_pos >= 1.)  _pos = 0.;
+            _hL = _stp * floor (iL [i] / _stp + 0.5);
+            _hR = _stp * floor (iR [i] / _stp + 0.5);
+         }
+         mL [i] += _wet * _hL;
+         mR [i] += _wet * _hR;
+      }
+   }
+};
+
+
 struct FxPre {                         // fx preset - a line of fx.txt
    WStr  nm;                           //   or fx_ch.txt
    ubyte s [3], rte, lvl, mix, n;      // slot fx, route, level, mix, #sets
@@ -1207,6 +1248,7 @@ protected:
    Comp    _cmp;
    Phaser  _pha;                       // (adds, like chorus)
    Wah     _wah;
+   Crush   _cru;
 
    void Run (ubyte fx, smp *iL, smp *iR, smp *oL, smp *oR)   // run 1 slot
    {  switch (fx) {
@@ -1219,12 +1261,13 @@ protected:
          case FX_CMP:  _cmp.Mix (iL, iR, oL, oR, _nFr);   break;
          case FX_PHA:  _pha.Mix (iL, iR, oL, oR, _nFr);   break;
          case FX_WAH:  _wah.Mix (iL, iR, oL, oR, _nFr);   break;
+         case FX_CRU:  _cru.Mix (iL, iR, oL, oR, _nFr);   break;
       }
    }
 
    static bool Ins (ubyte fx)          // insert fx?  (shapes, not adds)
    {  return (fx == FX_EQ)  || (fx == FX_XC) || (fx == FX_DS) ||
-             (fx == FX_CMP) || (fx == FX_WAH);
+             (fx == FX_CMP) || (fx == FX_WAH) || (fx == FX_CRU);
    }
 
    void WipeBut (ubyte *s, ubyte ns)   // wipe fx not in s[] so they
@@ -1241,6 +1284,7 @@ protected:
       if (! u [FX_CMP])  _cmp.Wipe ();
       if (! u [FX_PHA])  _pha.Wipe ();
       if (! u [FX_WAH])  _wah.Wipe ();
+      if (! u [FX_CRU])  _cru.Wipe ();
    }
 
    void EngInit (ubyt4 frq, ubyt4 nFr)
@@ -1248,6 +1292,7 @@ protected:
       _dly.Init (frq);   _rv.Init (frq);   _cho.Init (frq);
       _eq.Init (frq);    _xc.Init (frq);   _ds.Init (frq);
       _cmp.Init (frq);   _pha.Init (frq);  _wah.Init (frq);
+      _cru.Init (frq);
    }
 
    void EngQuit ()  {_dly.Quit ();   _rv.Quit ();   _cho.Quit ();}
@@ -1296,6 +1341,9 @@ public:
          case FP_WRES:  _wah.Res    (v);  break;
          case FP_WREL:  _wah.Rel    (v);  break;
          case FP_WLVL:  _wah.Wet    (v);  break;
+         case FP_BAMT:  _cru.Amt    (v);  break;
+         case FP_BRAT:  _cru.Rate   (v);  break;
+         case FP_BLVL:  _cru.Wet    (v);  break;
       }
    }
 };

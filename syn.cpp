@@ -1280,7 +1280,8 @@ void Syn::LoadFxF (const char *fnm, Arr<FxPre,64> *pr, bool ch)
   char  *eq;
   FxPre *p;
   const char *fx [] = {"-", "delay", "plate", "chorus",    // FX_NONE...
-                       "eq", "exciter", "dist", "comp", "phaser", "wah"},
+                       "eq", "exciter", "dist", "comp", "phaser", "wah",
+                       "crush"},
              *rt [] = {"ser", "par"};
   struct {const char *nm;   ubyte rt;} rv [] = {      // reverb types
      {"plate", 0}, {"room", 1}, {"hall", 2},          // => FX_PLT slot
@@ -1306,7 +1307,8 @@ void Syn::LoadFxF (const char *fnm, Arr<FxPre,64> *pr, bool ch)
      {"cpRel",  FP_CREL }, {"cpLvl",  FP_CPLV }, {"phRate", FP_PRAT },
      {"phDep",  FP_PDEP }, {"phFb",   FP_PFB  }, {"phLvl",  FP_PLVL },
      {"waSens", FP_WSEN }, {"waFrq",  FP_WFRQ }, {"waRes",  FP_WRES },
-     {"waRel",  FP_WREL }, {"waLvl",  FP_WLVL }
+     {"waRel",  FP_WREL }, {"waLvl",  FP_WLVL }, {"bcAmt",  FP_BAMT },
+     {"bcRate", FP_BRAT }, {"bcLvl",  FP_BLVL }
   };
   StrArr t ("fx", 256, 256*sizeof(TStr));
    App.Path (fn, 'd');   StrAp (fn, CC("/device/syn/"));   StrAp (fn, fnm);
