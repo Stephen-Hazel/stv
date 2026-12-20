@@ -11,6 +11,9 @@
 //    Exciter- sparkle
 //    Dist   - guitar amps n pedals:  8x oversampled clip stages, tone
 //             stack, cab, noise gate (dsType picks which)
+//    Comp   - compressor
+//    Phaser - 4 stage, like an MXR Phase 90
+//    Wah    - auto wah, opens the harder ya play
 //    FxEng  - 1 of each engine above, n Set () fer their params
 //    FxProc - DPM style fx processor:  2 slots of the above, routed
 //             series or parallel.  presets from device/syn/fx.txt
@@ -72,10 +75,24 @@ const ubyte FP_RTYP  =  0,             // reverb type 0-5
             FP_DLVL2 = 25,             // distortion level
             FP_DTYP  = 26,             // distortion type 0-4
             FP_DGAT  = 27,             // distortion noise gate
-            FP_N     = 28;             // # params
+            FP_CAMT  = 28,             // compressor amount
+            FP_CATK  = 29,             // compressor attack
+            FP_CREL  = 30,             // compressor release
+            FP_CPLV  = 31,             // compressor level
+            FP_PRAT  = 32,             // phaser rate
+            FP_PDEP  = 33,             // phaser depth
+            FP_PFB   = 34,             // phaser feedback
+            FP_PLVL  = 35,             // phaser level
+            FP_WSEN  = 36,             // auto wah sensitivity
+            FP_WFRQ  = 37,             // auto wah rest freq
+            FP_WRES  = 38,             // auto wah resonance
+            FP_WREL  = 39,             // auto wah release
+            FP_WLVL  = 40,             // auto wah level
+            FP_N     = 41;             // # params
 
 const ubyte FX_NONE = 0,  FX_DLY = 1,  FX_PLT = 2,  FX_CHO = 3,  // slot fx
-            FX_EQ   = 4,  FX_XC  = 5,  FX_DS  = 6;   // FX_PLT = any reverb
+            FX_EQ   = 4,  FX_XC  = 5,  FX_DS  = 6,   // FX_PLT = any reverb
+            FX_CMP  = 7,  FX_PHA = 8,  FX_WAH = 9,  FX_N = 10;
 
 
 class DLine {                          // delay line - ring buf o past smps
@@ -1027,6 +1044,149 @@ public:
 };
 
 
+class Comp {                           // compressor - evens out loud n soft
+// level (peak, louder of L,R so the image stays put) over the threshold
+// gets turned down 4:1.  soft knee, 6 dB.  then makeup gain:  peaks at
+// -14 dB come out where they went in, quieter comes up.
+// cpAtk is how long till it grabs - slow lets the pick snap thru.
+// an "insert" fx
+   real _frq, _thr, _mk, _atk, _rel,   // threshold n makeup in dB, speeds
+        _gr;                           // gain reduction now, dB
+   smp  _wet;
+
+public:
+   void Init (ubyt4 frq)
+   {  _frq = frq;   _gr = 0.;   Amt (64);   Atk (64);   Rel (64);   Wet (127);}
+   void Wipe ()  {_gr = 0.;}
+
+// params from CCs  (0-127)
+   void Amt (ubyte v)                  // threshold 0 to -40 dB
+   {  _thr = -40. * v / 127.;
+      _mk  = (_thr < -14.) ? ((-14. - _thr) * 0.75) : 0.;
+   }
+   void Atk (ubyte v)                  // .1 - 100 ms
+   {  _atk = 1. - exp (-1. / (0.0001 * pow (1000., v / 127.) * _frq));  }
+   void Rel (ubyte v)                  // 20 ms - 1 s
+   {  _rel = 1. - exp (-1. / (0.02   * pow (50.,   v / 127.) * _frq));  }
+   void Wet (ubyte v)  {_wet = v / 127.;}
+
+   void Mix (smp *iL, smp *iR, smp *mL, smp *mR, ubyt4 nFr)
+   { real l, o, g;
+      for (ubyt4 i = 0;  i < nFr;  i++) {
+         l = fabs (iL [i]);   if (fabs (iR [i]) > l)  l = fabs (iR [i]);
+         o = 20. * log10 (l + 1e-6) - _thr;       // dB over threshold
+         if      (o <= -3.)  g = 0.;              // 4:1 above the knee
+         else if (o <   3.)  g = 0.75 * (o + 3.) * (o + 3.) / 12.;
+         else                g = 0.75 * o;
+         _gr += ((g > _gr) ? _atk : _rel) * (g - _gr);
+         if (_gr < 1e-9)  _gr = 0.;
+         g = _wet * pow (10., (_mk - _gr) / 20.);
+         mL [i] += g * iL [i];
+         mR [i] += g * iR [i];
+      }
+   }
+};
+
+
+class Phaser {                         // 70s swirl, like an MXR Phase 90
+// 4 allpass filters in a row shift the sound's phase, more n more as freq
+// goes up.  mixed w the unshifted sound, 2 notches cancel out, n a sine
+// lfo sweeps em up n down.  feedback sharpens em.  R's lfo is 1/4 cycle
+// behind L's so it swirls across.  adds to the sound, like chorus - so
+// our out is the phased sound minus the dry that's comin anyway
+   real _frq, _lfo, _lfoInc, _dep,     // lfo phase, inc, octaves each way
+        _x [2][4], _y [2][4], _fbS [2];     // allpass ins n outs, last out
+   smp  _fb, _wet;
+
+public:
+   void Init (ubyt4 frq)
+   {  _frq = frq;   _lfo = 0.;
+      Rate (50);   Depth (90);   FdBk (30);   Wet (127);   Wipe ();
+   }
+   void Wipe ()
+   {  MemSet (_x, 0, sizeof (_x));   MemSet (_y, 0, sizeof (_y));
+      _fbS [0] = _fbS [1] = 0.;
+   }
+
+// params from CCs  (0-127)
+   void Rate  (ubyte v)                // .05 - 10 Hz
+   {  _lfoInc = 2. * M_PI * 0.05 * pow (200., v / 127.) / _frq;  }
+   void Depth (ubyte v)  {_dep = v / 127. * 2.;}       // 0 - 2 octaves
+   void FdBk  (ubyte v)  {_fb  = v / 127. * 0.8;}      // 0 - .8
+   void Wet   (ubyte v)  {_wet = v / 127.;}
+
+   void Mix (smp *iL, smp *iR, smp *mL, smp *mR, ubyt4 nFr)
+   { real a, t, v, o, n, d, c = 1. - 0.75 * _fb;    // c keeps peaks sane
+      for (ubyt4 i = 0;  i < nFr;  i++) {
+         for (ubyte s = 0;  s < 2;  s++) {
+            t = tan (M_PI * 600. * pow (2.,
+                           _dep * sin (_lfo - (s ? M_PI / 2. : 0.))) / _frq);
+            a = (t - 1.) / (t + 1.);
+            d = (s ? iR : iL) [i];
+            v = n = d + _fb * _fbS [s] + 1e-18;
+            for (ubyte k = 0;  k < 4;  k++) {
+               o = a * v + _x [s][k] - a * _y [s][k];
+               _x [s][k] = v;   _y [s][k] = o;   v = o;
+            }
+            _fbS [s] = v;
+            (s ? mR : mL) [i] += _wet * (c * (n + v) - d);
+         }
+         if ((_lfo += _lfoInc) > 2. * M_PI)  _lfo -= 2. * M_PI;
+      }
+   }
+};
+
+
+class Wah {                            // auto wah - the harder ya play the
+// more it opens.  the input's level sweeps a bandpass (Andy Simper's SVF
+// like our per voice filter) up to 3 octaves above waFrq, like a foot
+// rockin a wah pedal.  a lil lowpass mixed in keeps some body.
+// an "insert" fx
+   real _frq, _sens, _lo, _k,          // gain on level, rest freq, 1/Q
+        _atk, _rel, _env,              // follower speeds n level
+        _ic1 [2], _ic2 [2];            // filter state
+   smp  _wet;
+
+public:
+   void Init (ubyt4 frq)
+   {  _frq = frq;   _atk = 1. - exp (-1. / (0.004 * frq));       // 4 ms
+      Sens (64);   Frq (42);   Res (70);   Rel (50);   Wet (127);   Wipe ();
+   }
+   void Wipe ()
+   {  _env = 0.;   for (ubyte s = 0;  s < 2;  s++)  _ic1 [s] = _ic2 [s] = 0.;  }
+
+// params from CCs  (0-127)
+   void Sens (ubyte v)                 // all the way open at 0 to -36 dB
+   {  _sens = v ? pow (10., 36. * v / 127. / 20.) : 0.;  }
+   void Frq  (ubyte v)  {_lo = 150. * pow (5., v / 127.);}       // 150 - 750
+   void Res  (ubyte v)  {_k  = 1. / pow (10., v / 127.);}        // Q 1 - 10
+   void Rel  (ubyte v)                 // 30 - 800 ms
+   {  _rel = 1. - exp (-1. / (0.03 * pow (80. / 3., v / 127.) * _frq));  }
+   void Wet  (ubyte v)  {_wet = v / 127.;}
+
+   void Mix (smp *iL, smp *iR, smp *mL, smp *mR, ubyt4 nFr)
+   { real l, g, a1, a2, a3, v0, v1, v2, v3;
+      for (ubyt4 i = 0;  i < nFr;  i++) {
+         l = fabs (iL [i]);   if (fabs (iR [i]) > l)  l = fabs (iR [i]);
+         l *= _sens;          if (l > 1.)  l = 1.;
+         _env += ((l > _env) ? _atk : _rel) * (l - _env);
+         if (_env < 1e-9)  _env = 0.;
+         g  = tan (M_PI * _lo * pow (2., 3. * _env) / _frq);
+         a1 = 1. / (1. + g * (g + _k));   a2 = g * a1;   a3 = g * a2;
+         for (ubyte s = 0;  s < 2;  s++) {
+            v0 = (s ? iR : iL) [i] + 1e-18;
+            v3 = v0 - _ic2 [s];
+            v1 = a1 * _ic1 [s] + a2 * v3;                        // band
+            v2 = _ic2 [s] + a2 * _ic1 [s] + a3 * v3;             // low
+            _ic1 [s] = 2. * v1 - _ic1 [s];
+            _ic2 [s] = 2. * v2 - _ic2 [s];
+            (s ? mR : mL) [i] += _wet * (2.4 * sqrt (_k) * v1 + 0.3 * v2);
+         }
+      }
+   }
+};
+
+
 struct FxPre {                         // fx preset - a line of fx.txt
    WStr  nm;                           //   or fx_ch.txt
    ubyte s [3], rte, lvl, mix, n;      // slot fx, route, level, mix, #sets
@@ -1044,6 +1204,9 @@ protected:
    EQ      _eq;                        // inserts
    Exciter _xc;
    Dist    _ds;
+   Comp    _cmp;
+   Phaser  _pha;                       // (adds, like chorus)
+   Wah     _wah;
 
    void Run (ubyte fx, smp *iL, smp *iR, smp *oL, smp *oR)   // run 1 slot
    {  switch (fx) {
@@ -1053,28 +1216,38 @@ protected:
          case FX_EQ:   _eq.Mix  (iL, iR, oL, oR, _nFr);   break;
          case FX_XC:   _xc.Mix  (iL, iR, oL, oR, _nFr);   break;
          case FX_DS:   _ds.Mix  (iL, iR, oL, oR, _nFr);   break;
+         case FX_CMP:  _cmp.Mix (iL, iR, oL, oR, _nFr);   break;
+         case FX_PHA:  _pha.Mix (iL, iR, oL, oR, _nFr);   break;
+         case FX_WAH:  _wah.Mix (iL, iR, oL, oR, _nFr);   break;
       }
    }
 
    static bool Ins (ubyte fx)          // insert fx?  (shapes, not adds)
-   {  return (fx == FX_EQ) || (fx == FX_XC) || (fx == FX_DS);  }
+   {  return (fx == FX_EQ)  || (fx == FX_XC) || (fx == FX_DS) ||
+             (fx == FX_CMP) || (fx == FX_WAH);
+   }
 
    void WipeBut (ubyte *s, ubyte ns)   // wipe fx not in s[] so they
-   { bool u [7];                       // start fresh later
+   { bool u [FX_N];                    // start fresh later
       MemSet (u, 0, sizeof (u));
-      for (ubyte i = 0;  i < ns;  i++)  if (s [i] < 7)  u [s [i]] = true;
+      for (ubyte i = 0;  i < ns;  i++)  if (s [i] < FX_N)
+                                              u [s [i]] = true;
       if (! u [FX_DLY])  _dly.Wipe ();
       if (! u [FX_PLT])  _rv.Wipe ();
       if (! u [FX_CHO])  _cho.Wipe ();
       if (! u [FX_EQ])   _eq.Wipe ();
       if (! u [FX_XC])   _xc.Wipe ();
       if (! u [FX_DS])   _ds.Wipe ();
+      if (! u [FX_CMP])  _cmp.Wipe ();
+      if (! u [FX_PHA])  _pha.Wipe ();
+      if (! u [FX_WAH])  _wah.Wipe ();
    }
 
    void EngInit (ubyt4 frq, ubyt4 nFr)
    {  _nFr = nFr;
       _dly.Init (frq);   _rv.Init (frq);   _cho.Init (frq);
       _eq.Init (frq);    _xc.Init (frq);   _ds.Init (frq);
+      _cmp.Init (frq);   _pha.Init (frq);  _wah.Init (frq);
    }
 
    void EngQuit ()  {_dly.Quit ();   _rv.Quit ();   _cho.Quit ();}
@@ -1110,6 +1283,19 @@ public:
          case FP_DLVL2: _ds.Wet     (v);  break;
          case FP_DTYP:  _ds.Type    (v);  break;
          case FP_DGAT:  _ds.Gate    (v);  break;
+         case FP_CAMT:  _cmp.Amt    (v);  break;
+         case FP_CATK:  _cmp.Atk    (v);  break;
+         case FP_CREL:  _cmp.Rel    (v);  break;
+         case FP_CPLV:  _cmp.Wet    (v);  break;
+         case FP_PRAT:  _pha.Rate   (v);  break;
+         case FP_PDEP:  _pha.Depth  (v);  break;
+         case FP_PFB:   _pha.FdBk   (v);  break;
+         case FP_PLVL:  _pha.Wet    (v);  break;
+         case FP_WSEN:  _wah.Sens   (v);  break;
+         case FP_WFRQ:  _wah.Frq    (v);  break;
+         case FP_WRES:  _wah.Res    (v);  break;
+         case FP_WREL:  _wah.Rel    (v);  break;
+         case FP_WLVL:  _wah.Wet    (v);  break;
       }
    }
 };

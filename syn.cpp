@@ -1280,7 +1280,7 @@ void Syn::LoadFxF (const char *fnm, Arr<FxPre,64> *pr, bool ch)
   char  *eq;
   FxPre *p;
   const char *fx [] = {"-", "delay", "plate", "chorus",    // FX_NONE...
-                       "eq", "exciter", "dist"},
+                       "eq", "exciter", "dist", "comp", "phaser", "wah"},
              *rt [] = {"ser", "par"};
   struct {const char *nm;   ubyte rt;} rv [] = {      // reverb types
      {"plate", 0}, {"room", 1}, {"hall", 2},          // => FX_PLT slot
@@ -1302,7 +1302,11 @@ void Syn::LoadFxF (const char *fnm, Arr<FxPre,64> *pr, bool ch)
      {"eqHiG",  FP_EQHG }, {"eqLvl",  FP_EQLV }, {"xcFrq",  FP_XFRQ },
      {"xcAmt",  FP_XAMT }, {"xcLvl",  FP_XLVL }, {"dsAmt",  FP_DAMT },
      {"dsTone", FP_DTON }, {"dsLvl",  FP_DLVL2}, {"dsType", FP_DTYP },
-     {"dsGate", FP_DGAT }
+     {"dsGate", FP_DGAT }, {"cpAmt",  FP_CAMT }, {"cpAtk",  FP_CATK },
+     {"cpRel",  FP_CREL }, {"cpLvl",  FP_CPLV }, {"phRate", FP_PRAT },
+     {"phDep",  FP_PDEP }, {"phFb",   FP_PFB  }, {"phLvl",  FP_PLVL },
+     {"waSens", FP_WSEN }, {"waFrq",  FP_WFRQ }, {"waRes",  FP_WRES },
+     {"waRel",  FP_WREL }, {"waLvl",  FP_WLVL }
   };
   StrArr t ("fx", 256, 256*sizeof(TStr));
    App.Path (fn, 'd');   StrAp (fn, CC("/device/syn/"));   StrAp (fn, fnm);
