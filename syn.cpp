@@ -1180,24 +1180,32 @@ TRX("   `d `d `d", ofs-2, out [ofs-2], out [ofs-1]);
 ubyt4 Syn::Mix (smp *buf, ubyt4 reqFr, ubyt4 maxFr)
 // live rendering: give interleaved stereo smp to pipewire
 // we're static but we got this in Sy :/
+// render whole _nFr blocks till we cover what pipewire asked for
+// (like PutWav does) so any pipewire quantum works
 { ubyt4 nFr = Sy._nFr,
-        sz  = nFr * sizeof (smp);
+        sz  = nFr * sizeof (smp),
+        want, got;
   smp  *mL  = Sy._mixL,
        *mR  = Sy._mixR;
   ubyt2 i;
   smp (*o)[2] = (smp (*)[2])buf;
-   MemSet (mL, 0, sz);   MemSet (mR, 0, sz);
-   MemSet (Sy._fx1L, 0, sz);   MemSet (Sy._fx1R, 0, sz);
-   MemSet (Sy._fx2L, 0, sz);   MemSet (Sy._fx2R, 0, sz);
+   want = (reqFr > nFr) ? reqFr : nFr;      // at least 1 block
+   if (want > maxFr)  want = maxFr;         // never past pw's buf
+   want -= want % nFr;                      // whole blocks only
    Sy._lok.Grab ();
-   for (i = 0;  i < Sy._nVc;  i++)  Sy._vc [i].Mix ();
-   Sy.Render ();
-   for (i = 0;  i < nFr;  i++) {       // pipewire wants interleaved smps
-      o [i][0] = mL [i];
-      o [i][1] = mR [i];
+   for (got = 0;  got < want;  got += nFr) {
+      MemSet (mL, 0, sz);   MemSet (mR, 0, sz);
+      MemSet (Sy._fx1L, 0, sz);   MemSet (Sy._fx1R, 0, sz);
+      MemSet (Sy._fx2L, 0, sz);   MemSet (Sy._fx2R, 0, sz);
+      for (i = 0;  i < Sy._nVc;  i++)  Sy._vc [i].Mix ();
+      Sy.Render ();
+      for (i = 0;  i < nFr;  i++) {    // pipewire wants interleaved smps
+         o [got+i][0] = mL [i];
+         o [got+i][1] = mR [i];
+      }
    }
    Sy._lok.Toss ();
-   return nFr;
+   return got;
 }
 
 

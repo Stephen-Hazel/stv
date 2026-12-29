@@ -31,6 +31,8 @@
 #include <QCheckBox>
 #include <QSlider>
 #include <QStyledItemDelegate>
+#include <QPointer>
+#include <functional>
 #include <QGraphicsView>
 #include <QEvent>
 #include <QWheelEvent>
@@ -455,6 +457,15 @@ protected:
 //    createEditor, updateEditorGeometry, setEditorData, and tons of paints, AND
 //          setModelData calls mod->SetData which calls setEditorData
 //______________________________________________________________________________
+class SIDCombo: public QComboBox {   // tells SIDlg when list shuts
+public:
+   SIDCombo (QWidget *p): QComboBox (p)  {}
+   std::function<void()> hid;
+   void hidePopup () override
+   {  QComboBox::hidePopup ();   if (hid)  hid ();  }
+};
+
+
 class SIDlg: public QStyledItemDelegate {
    Q_OBJECT
 private:
@@ -504,7 +515,15 @@ public:
       if (ed == '\0')      return nullptr;  // read only fer now at least
       if (ed == 'l') {                      // l = droplist
          if (*bs == '\0')  return nullptr;  // no list - read only fer now
-        QComboBox *cb = new QComboBox (tb);
+        SIDCombo *cb = new SIDCombo (tb);
+        QPointer<SIDCombo> pc (cb);
+        SIDlg *me = const_cast<SIDlg *>(this);
+         cb->hid = [pc, me] () {           // list shut w no pick => close ed
+            QTimer::singleShot (0, me, [pc, me] () {    // (pick comes after)
+               if (pc && (! pc->property ("pick").toBool ()))
+                  emit me->closeEditor (pc);
+            });
+         };
          cb->setMaxVisibleItems (16);
          connect (cb, QOverload<int>::of(&QComboBox::activated),
                   this,      & SIDlg::cbChanged);
@@ -527,7 +546,9 @@ public:
       if (cb) {
 //DBG("SIDlg::setEditorData ^ bgn");
         TStr s, t;
-         StrCp (s, UnQS (ind.data (Qt::EditRole).toString ()));
+         if (ind.data (Qt::UserRole).isValid ())   // app's full value
+              StrCp (s, UnQS (ind.data (Qt::UserRole).toString ()));
+         else StrCp (s, UnQS (ind.data (Qt::EditRole).toString ()));
         int i = cb->findText (s);
          if (i < 0) {                     // no exact match, look fer edit bein
             i = 0;                        // prefix of a list str;  else pos 0
@@ -552,6 +573,9 @@ public:
       if (cb) {
 //DBG("   r=`d c=`d s=`s",
 //ind.row (), ind.column (), UnQS (cb->currentText ()));
+         if (ind.data (Qt::UserRole).isValid () &&   // same as app's value
+             (ind.data (Qt::UserRole).toString () == cb->currentText ()))
+            return;
          mod->setData (ind, cb->currentText (), Qt::EditRole);
 //DBG("   back from mod->setData");
       }
@@ -563,6 +587,7 @@ public:
 public slots:
    void cbChanged ()                   // got a pick !
    { QComboBox *cb = qobject_cast<QComboBox *>(sender ());
+      cb->setProperty ("pick", true);   // so hidePopup won't close ed
 //DBG("SIDlg::cbChanged commitData");
       emit commitData  (cb);
 //DBG("SIDlg::cbChanged closeEditor");
