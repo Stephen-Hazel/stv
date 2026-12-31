@@ -110,6 +110,11 @@ public:
    void  Wipe ();
    char *Load (char *fn);
    void  Save (char *fn);
+   void  New  (ubyt4 frq, ubyte bits, bool real, bool mono,
+               void *mem, ubyt4 len);  // set up fer Save from yer own mem
+   real  Get  (ubyt4 i);               // interleaved sample i as -1..1
+   void  Put  (ubyt4 i, real v);       // set it (int clips)
+   real  Lvl  (real *pk);              // loudest 400ms mean square n peak
    TStr  _name;                        // path/filename of what we loaded
    ubyt4 _frq;                         // frequency
    void *_mem;                         // wav data chunk - of whatever kinda
@@ -125,3 +130,5 @@ private:
    ubyt4                _fmtSz;
    WAVESMPL             _smp;
 };
+
+void SynLevel (char *to, File *lf);    // level each sound dir under to
