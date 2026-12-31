@@ -10,6 +10,7 @@ const sbyt2 WAVE_FORMAT_PCM        = 0x0001;
 const sbyt2 WAVE_FORMAT_IEEE_FLOAT = 0x0003;
 const sbyt2 WAVE_FORMAT_EXTENSIBLE = 0xFFFE;
 
+#pragma pack(push, 1)                  // file layout - no paddin (18 bytes)
 struct WAVEFORMATEX {
    sbyt2 wFormatTag;
    sbyt2 nChannels;
@@ -40,6 +41,7 @@ struct WAVEFORMATEXTENSIBLE {
    sbyt4    dwChannelMask;
    GUID     SubFormat;                 // ms is duuumb
 };
+#pragma pack(pop)
 
 typedef char ID [4];
 
