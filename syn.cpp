@@ -163,6 +163,8 @@ void Sound::Dump ()
 }
 
 
+const smp SMP_GAIN = 3.16227766;       // +10dB:  sfz2syn levels to -26dB
+
 ubyt4 Sound::LoadDat (ubyt4 pos)
 // actually load each .WAV we found into smp buffer n offset our poss by len
 { TStr  fn, s1;
@@ -204,12 +206,13 @@ TRX("   got smp `d/`d pos=`d", i, _nSmp, pos);
          if (! w._mono)  p += nby;
       }
    }
-// scale all samples into +/- 1.0
+// sfz2syn levels each sound to the same loudness now so just a master gain
+// (was scale into +/- 1.0 by peak which made sustained snds way too loud)
 TStr s2;
    for (;  p1 < pos;  p1++) {
 //DBG(" scale p=`d `s=>`s", p1, R2Str(Sy._smp [p1],s1),
 //                              R2Str(Sy._smp [p1] * (1.0 / max),s2));
-      Sy._smp [p1] *= (max > 0.) ? (1.0 / max) : 1.;   // silent wav: no /0
+      Sy._smp [p1] *= SMP_GAIN;
    }
 TRX("Sound::LoadDat max=`s  new pos=`d",  R2Str(max,s1), pos);
    return pos;
